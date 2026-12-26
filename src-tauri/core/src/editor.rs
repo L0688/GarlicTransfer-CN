@@ -884,6 +884,50 @@ impl App {
                 let Some(chosen) = self.pick_save(&held.name, Some(("ZIP archive", "zip"))) else { return Ok(Value::Null) };
                 self.export_archive(&held.originals, &chosen, |output| self.zip(cancel, "pack", &[&held.workspace, output]).map(drop)).map(Value::from)
             }),
+            "upload-cloud-selection" | "restore-cloud-selection" => self.operation(None, |cancel| {
+                let client = crate::cloud::Client::new(&self.load()).ok_or_else(|| Error::new("Sign in to GarlicSaves first."))?;
+                let access = client.list()?;
+                if access.key("write") != &Value::Bool(true) {
+                    bail!("Cloud backups are unavailable for this account.");
+                }
+                self.with_storage(options.key("entryId"), options.key("storageRoot"), |library| {
+                    let chosen = self.chosen(options, library, false, cancel)?;
+                    let folder = self.editor.folder("cloud-")?;
+                    let account = options.key("entryId").text().split_once('/').map(|(owner, _)| owner)
+                        .filter(|owner| options.key("localSource").text() == "pc" && storage::account_name(owner));
+                    let restore = name == "restore-cloud-selection";
+                    let progress = |percent| {
+                        let text = if restore { "Downloading cloud backup" } else { "Uploading to cloud" };
+                        self.emit_editor("status", json!({"message": format!("{text} · {percent}%")}));
+                    };
+                    if restore {
+                        let account = account.ok_or_else(|| Error::new("Choose a game in an account folder."))?;
+                        let saves = client.restore(options.key("backupId").text(), account, &chosen.title, &folder.path, cancel, progress)?;
+                        unchanged(&chosen.originals)?;
+                        let paths = self.import(library, &saves, true, cancel)?;
+                        return Ok(json!({"saveCount": saves.len(), "paths": paths}));
+                    }
+                    let sources: Vec<_> = chosen.originals.iter().map(|file| file.path.clone()).collect();
+                    unchanged(&chosen.originals)?;
+                    if let Some(account) = account {
+                        let archive = folder.path.join("backup.gsbackup");
+                        crate::cloud::pack(account, &chosen.title, &sources, &archive, cancel)?;
+                        unchanged(&chosen.originals)?;
+                        return client.upload(&archive, &format!("{}.gsbackup", chosen.title), &chosen.title, cancel, progress);
+                    }
+                    // LocalFolder files have no verified account. Keep an existing ZIP intact.
+                    if sources.len() == 1 && files::extension(&files::name_of(&sources[0])).eq_ignore_ascii_case(".zip") {
+                        return client.upload(&sources[0], &files::name_of(&sources[0]), &chosen.title, cancel, progress);
+                    }
+                    let archive = folder.path.join("originals.zip");
+                    let mut paths = vec![archive.as_path()];
+                    paths.extend(sources.iter().map(PathBuf::as_path));
+                    self.zip(cancel, "original-inputs", &paths)?;
+                    unchanged(&chosen.originals)?;
+                    let title = if chosen.title.is_empty() { "LocalFolder" } else { &chosen.title };
+                    client.upload(&archive, &format!("{title}.zip"), &chosen.title, cancel, progress)
+                })
+            }),
             "export-original-selection" => self.operation(None, |cancel| self.with_storage(options.key("entryId"), options.key("storageRoot"), |library| {
                 let found = self.chosen(options, library, false, cancel)?;
                 let names: HashSet<String> = found.originals.iter().map(|file| files::name_of(&file.path).to_lowercase()).collect();

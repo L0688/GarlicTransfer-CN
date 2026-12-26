@@ -982,6 +982,18 @@
     </form>
   </dialog>
 
+  <dialog id="cloudRestoreDialog" class="modal" aria-labelledby="cloudRestoreHeading">
+    <form method="dialog">
+      <h2 id="cloudRestoreHeading">Restore from cloud</h2>
+      <label>Backup<select id="cloudRestoreList"></select></label>
+      <p class="modal-hint">GarlicTransfer checks the game and PSN account before restoring. It backs up the local files it replaces and keeps other slots.</p>
+      <div class="modal-actions">
+        <button type="submit" value="cancel">Cancel</button>
+        <button class="btn-primary" type="submit" value="restore">Restore to Save storage</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="resignDialog" class="modal resign-modal" aria-labelledby="resignHeading" aria-describedby="resignStatus">
     <form id="resignForm" novalidate>
       <h2 id="resignHeading">Resign save</h2>

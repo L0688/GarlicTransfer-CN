@@ -80,6 +80,10 @@ impl App {
                 Ok(result)
             }
             // ---- GarlicSaves ----
+            "garlic:cloud-list" => match crate::cloud::Client::new(&self.load()) {
+                Some(client) => client.list(),
+                None => Ok(Value::Null),
+            },
             "garlic:status" => Ok(self.garlic_status(first.key("force") == &Value::Bool(true))),
             "garlic:status-watch" => Ok(self.watch_garlic(*first.key("on") == Value::Bool(true)).into()),
             "garlic:open-stats" => self.link(project::STATISTICS),
