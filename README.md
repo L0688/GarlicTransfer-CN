@@ -50,11 +50,15 @@ Console-to-PC downloading has been exercised on 13.60. On one tested 14.22 conso
 
 Guided Save puts the GarlicSaves authorization, the PS5 pairing and the replacement by a community save on one page.
 
-1. Open **Guided Save**, sign in to GarlicSaves, discover your PS5, and pair it if needed.
+1. Open **Guided Save**, sign in to GarlicSaves (not needed with a local worker), discover your PS5, and pair it if needed.
 2. Choose **Read games from PS5**, then select a game and its console user.
 3. Games with a Save DB match appear first. Choose a community save, or **Import my own save** beside a game to use a local encrypted save or ZIP. **Show all games** lets you import for games without a community save.
 4. Select **Back up & prepare replacement**. The original files of the game and the console manifest are downloaded to a separate folder under **Guided Backups** in your save storage. The replacement is then encrypted for the account of that PS5 user.
 5. Once the backup and the replacement are ready, select **Upload to PS5** and follow the Data Transfer prompts of the console. Keep the original backup, especially if the console asks you to delete the existing save before the import.
+
+The page follows **Use remote oracle** in Settings and says at the top who processes the save. With it on, GarlicSaves makes the transfer keys, decrypts the save to import and signs the replacement: it receives that save and the PSN account ID. With it off, the jailbroken PS5 at the local oracle IP does all of this, no save and no account ID leaves your network, and no GarlicSaves account is needed. Community saves only exist on GarlicSaves: with a local worker they are looked for only after **Look for community saves**, which sends the game IDs of the list and your GarlicSaves key.
+
+The PS5 whose save is replaced restarts during the backup, which ends a jailbreak: use another PS5 as the local worker. The app and the local worker talk without a password or encryption, so keep them on a network you trust.
 
 The server answers `GET /api/v1/savedb?title_id=…&page=…` (the catalog of a game) and `GET /api/v1/savedb/<entry_id>/download?title_id=…` (a ZIP), with the worker key of the installation.
 

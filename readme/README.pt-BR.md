@@ -50,11 +50,15 @@ O download do console para o PC foi testado no firmware 13.60. Em um console 14.
 
 O Save guiado reúne em uma página a autorização do GarlicSaves, o pareamento do PS5 e a substituição por um save da comunidade.
 
-1. Abra **Save guiado**, entre no GarlicSaves, procure o seu PS5 e faça o pareamento se necessário.
+1. Abra **Save guiado**, entre no GarlicSaves (desnecessário com um worker local), procure o seu PS5 e faça o pareamento se necessário.
 2. Escolha **Ler os jogos do PS5** e depois um jogo e o usuário do console.
 3. Os jogos que têm um save no Save DB aparecem primeiro. Escolha um save da comunidade, ou **Importar meu próprio save** ao lado de um jogo para usar um save criptografado ou um ZIP seu. **Mostrar todos os jogos** permite importar também para os jogos sem save da comunidade.
 4. Escolha **Fazer backup e preparar a substituição**. Os arquivos originais do jogo e o manifesto do console são baixados para uma pasta à parte, em **Guided Backups**, dentro do seu armazenamento de saves. A substituição é então criptografada para a conta desse usuário do PS5.
 5. Quando o backup e a substituição estiverem prontos, escolha **Enviar para o PS5** e siga as instruções do Data Transfer no console. Guarde o backup original, principalmente se o console pedir para excluir o save existente antes de importar.
+
+A página segue a opção **Usar oráculo remoto** das configurações e mostra no topo quem processa o save. Com ela ativada, o GarlicSaves cria as chaves de transferência, descriptografa o save a importar e assina o substituto: ele recebe esse save e o ID da conta PSN. Com ela desativada, o PS5 com jailbreak no IP do oráculo local faz tudo isso, nenhum save nem ID de conta sai da sua rede e não é preciso ter conta do GarlicSaves. Os saves da comunidade só existem no GarlicSaves: com um worker local, eles só são procurados depois de **Procurar saves da comunidade**, que envia os IDs dos jogos da lista e a sua chave do GarlicSaves.
+
+O PS5 cujo save é substituído reinicia durante o backup, o que encerra um jailbreak: use outro PS5 como worker local. O aplicativo e o worker local se comunicam sem senha nem criptografia; mantenha-os em uma rede de confiança.
 
 ## iOS / iPadOS
 

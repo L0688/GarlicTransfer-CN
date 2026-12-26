@@ -1464,7 +1464,17 @@
   "Finish the PS5 download session first.": "Termine primeiro a sessão de download do PS5.",
   "Choose the ZIP by itself.": "Escolha apenas o ZIP.",
   "Choose one encrypted save for the selected PS4 or PS5 game.": "Escolha um save criptografado para o jogo de PS4 ou PS5 selecionado.",
-  "GarlicSaves returned a different save slot.": "O GarlicSaves devolveu outro slot.",
+  "Change in Settings": "Mudar nas configurações",
+  "Community saves are on GarlicSaves. Looking for them sends the game IDs of this list and your GarlicSaves key, never your saves or your account IDs.": "Os saves da comunidade estão no GarlicSaves. Procurar por eles envia os IDs dos jogos desta lista e a sua chave do GarlicSaves, nunca os seus saves nem os IDs das suas contas.",
+  "Processed by GarlicSaves": "Processado pelo GarlicSaves",
+  "Processed on your network, by the jailbroken PS5 {0}": "Processado na sua rede, pelo PS5 com jailbreak {0}",
+  "Processed on your network, by your jailbroken PS5": "Processado na sua rede, pelo seu PS5 com jailbreak",
+  "It makes the transfer keys, then decrypts and signs the replacement. Your saves and account IDs are not sent to GarlicSaves.": "Ele cria as chaves de transferência e depois descriptografa e assina o substituto. Os seus saves e IDs de conta não são enviados ao GarlicSaves.",
+  "It receives the save to import and the PSN account ID, to sign the replacement and make the transfer keys. To keep everything on your network, turn off “Use remote oracle” in Settings and use a jailbroken PS5.": "Ele recebe o save a importar e o ID da conta PSN para assinar o substituto e criar as chaves de transferência. Para manter tudo na sua rede, desative “Usar oráculo remoto” nas configurações e use um PS5 com jailbreak.",
+  "Look for community saves": "Procurar saves da comunidade",
+  "Your jailbroken PS5 will process your file and resign it for this PS5 user.": "O seu PS5 com jailbreak vai processar o seu arquivo e reassiná-lo para este usuário do PS5.",
+  "The save worker returned a different save slot.": "O worker devolveu outro slot.",
+  "The save worker returned an invalid save filename.": "O worker devolveu um nome de arquivo inválido.",
   "The receiving PS5 changed. Start again.": "O PS5 de destino mudou. Comece de novo.",
 });
 })(typeof module === 'object' && module.exports ? require('../i18n.js') : globalThis.GarlicI18n);

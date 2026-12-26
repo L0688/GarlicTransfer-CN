@@ -1464,7 +1464,17 @@
   "Finish the PS5 download session first.": "请先结束 PS5 下载会话。",
   "Choose the ZIP by itself.": "请单独选择 ZIP 文件。",
   "Choose one encrypted save for the selected PS4 or PS5 game.": "请为所选的 PS4 或 PS5 游戏选择一个加密存档。",
-  "GarlicSaves returned a different save slot.": "GarlicSaves 返回了不同的存档栏位。",
+  "Change in Settings": "在设置中更改",
+  "Community saves are on GarlicSaves. Looking for them sends the game IDs of this list and your GarlicSaves key, never your saves or your account IDs.": "社区存档位于 GarlicSaves。查找时会发送此列表中的游戏 ID 和你的 GarlicSaves 密钥，绝不会发送你的存档或账号 ID。",
+  "Processed by GarlicSaves": "由 GarlicSaves 处理",
+  "Processed on your network, by the jailbroken PS5 {0}": "在你的网络中由已越狱的 PS5 {0} 处理",
+  "Processed on your network, by your jailbroken PS5": "在你的网络中由你的已越狱 PS5 处理",
+  "It makes the transfer keys, then decrypts and signs the replacement. Your saves and account IDs are not sent to GarlicSaves.": "它会生成传输密钥，然后解密并签名替换存档。你的存档和账号 ID 不会发送到 GarlicSaves。",
+  "It receives the save to import and the PSN account ID, to sign the replacement and make the transfer keys. To keep everything on your network, turn off “Use remote oracle” in Settings and use a jailbroken PS5.": "它会收到要导入的存档和 PSN 账号 ID，用于签名替换存档并生成传输密钥。若要将一切留在你的网络中，请在设置中关闭“使用远程密钥服务”，并使用已越狱的 PS5。",
+  "Look for community saves": "查找社区存档",
+  "Your jailbroken PS5 will process your file and resign it for this PS5 user.": "你的已越狱 PS5 将处理你的文件并为此 PS5 用户重新签名。",
+  "The save worker returned a different save slot.": "工作机返回了不同的存档栏位。",
+  "The save worker returned an invalid save filename.": "工作机返回了无效的存档文件名。",
   "The receiving PS5 changed. Start again.": "接收的 PS5 已更改。请重新开始。",
 });
 })(typeof module === 'object' && module.exports ? require('../i18n.js') : globalThis.GarlicI18n);
