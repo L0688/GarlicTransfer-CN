@@ -8,11 +8,11 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 pub const WORKER_KEY_REVISION: f64 = 2.0;
-const FIELDS: [&str; 28] = [
+const FIELDS: [&str; 29] = [
     "useRemoteOracle", "serverUrl", "proxyUrl", "workerKey", "workerKeyRevision", "oracleHost", "oraclePort",
     "interface", "hardware", "output", "metadata", "assets", "userId", "titleId", "entryId", "userName", "sourcePort",
     "dataPort", "discoveryPort", "preferIpv6", "rememberPairing", "uploadDisplayName", "uiLayout", "jbFirmwareLimit",
-    "uiLanguage", "installationId", "authorizedUser", "youtubeMode",
+    "uiLanguage", "installationId", "authorizedUser", "youtubeMode", "storageSelected",
 ];
 
 pub struct Settings {
@@ -58,6 +58,32 @@ impl Settings {
         Ok(result)
     }
 
+    /// Reuse a separate Electron library only while the starter folder is empty.
+    /// A shared config.ini already supplies the correct output through load().
+    pub fn inherit_electron_library(&self, legacy: &Path) {
+        if legacy == self.file || !files::is_file(legacy) || self.file.is_symlink() {
+            return;
+        }
+        let Ok(current) = self.stored() else { return };
+        let output = current.get("output").and_then(Value::as_str);
+        if current.get("storageSelected").and_then(Value::as_str) == Some("true")
+            || output.is_some_and(|path| files::resolve(path) != self.downloads)
+            || !empty_starter_library(&self.downloads) {
+            return;
+        }
+        let old = Settings::new(legacy.to_path_buf(), self.downloads.clone());
+        let Ok(stored) = old.stored() else { return };
+        let Some(path) = stored.get("output").and_then(Value::as_str) else { return };
+        let root = Path::new(path);
+        let saves = root.join(crate::layout::SAVES);
+        if !root.is_absolute() || !files::is_folder(root) || !files::is_folder(&saves)
+            || empty_starter_library(root) || files::resolve(root) == self.downloads {
+            return;
+        }
+        // Import only the folder. Keep this installation's account and preferences.
+        let _ = self.change(json!({"output": path, "assets": path, "metadata": ""}));
+    }
+
     pub fn load(&self) -> Result {
         let stored = Value::Object(self.stored()?);
         let downloads = files::text(&self.downloads);
@@ -82,6 +108,7 @@ impl Settings {
             "interface": text("interface", ""),
             "hardware": number("hardware", 0.0),
             "output": text("output", &downloads),
+            "storageSelected": stored.key("storageSelected").text() == "true",
             "metadata": text("metadata", ""),
             "assets": text("assets", &downloads),
             "userId": text("userId", ""),
@@ -128,6 +155,8 @@ impl Settings {
                 "uiLayout" => layout(settings.key(field).text()).to_string(),
                 "uiLanguage" => i18n::preference(settings.key(field).text()).to_string(),
                 "workerKeyRevision" => "2".into(),
+                "storageSelected" => (previous["storageSelected"] == true
+                    || settings["output"] != previous["output"]).to_string(),
                 "preferIpv6" => "auto".into(),
                 "interface" => match settings.key(field) { Value::Null => previous[field].string(), value => value.string() },
                 "rememberPairing" => match settings.key(field) {
@@ -159,9 +188,78 @@ impl Settings {
     }
 }
 
+fn empty_starter_library(root: &Path) -> bool {
+    if matches!(root.try_exists(), Ok(false)) {
+        return true;
+    }
+    if !files::is_folder(root) {
+        return false;
+    }
+    let Ok(entries) = files::entries(root) else { return false };
+    entries.iter().all(|entry| {
+        if entry.name == "console-names.json" && entry.file {
+            return true;
+        }
+        if entry.name != crate::layout::SAVES || !entry.folder {
+            return false;
+        }
+        files::entries(&entry.path).is_ok_and(|saves| saves.iter().all(|item| {
+            item.name == crate::storage::LOCAL_FOLDER && item.folder
+                && files::entries(&item.path).is_ok_and(|local| local.is_empty())
+        }))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherits_only_storage_and_respects_later_choices() {
+        let folder = files::temporary_folder(&std::env::temp_dir(), "garlic-upgrade-").unwrap();
+        let starter = folder.join("starter");
+        let library = folder.join("old library");
+        let legacy = folder.join("electron.ini");
+        let settings = Settings::new(folder.join("config.ini"), starter.clone());
+        files::make_folder(starter.join("Saves/LocalFolder")).unwrap();
+        files::make_folder(library.join("Saves/LocalFolder")).unwrap();
+        let save = library.join("Saves/LocalFolder/save.zip");
+        files::write_private(&save, b"save").unwrap();
+        let ini = format!("output={}\nworkerKey=old\nworkerKeyRevision=2\n", library.display());
+        files::write_private(&legacy, ini.as_bytes()).unwrap();
+        settings.change(json!({"workerKey": "current"})).unwrap();
+        settings.inherit_electron_library(&legacy);
+        let loaded = settings.load().unwrap();
+        assert_eq!(loaded["output"], files::text(&library));
+        assert_eq!(loaded["assets"], loaded["output"]);
+        assert_eq!(loaded["workerKey"], "current");
+        assert_eq!(files::read_text(&legacy).unwrap(), ini);
+        assert_eq!(files::read_text(&save).unwrap(), "save");
+        settings.change(json!({"output": starter, "assets": starter})).unwrap();
+        settings.inherit_electron_library(&legacy);
+        assert_eq!(settings.load().unwrap()["output"], files::text(&starter));
+        files::remove_tree(&folder).unwrap();
+    }
+
+    #[test]
+    fn keeps_populated_or_custom_libraries() {
+        let folder = files::temporary_folder(&std::env::temp_dir(), "garlic-library-").unwrap();
+        let starter = folder.join("starter");
+        let library = folder.join("old");
+        let legacy = folder.join("electron.ini");
+        let settings = Settings::new(folder.join("config.ini"), starter.clone());
+        files::make_folder(library.join("Saves/account")).unwrap();
+        files::write_private(&legacy, format!("output={}\n", library.display()).as_bytes()).unwrap();
+        files::make_folder(starter.join("Guided Backups")).unwrap();
+        settings.inherit_electron_library(&legacy);
+        assert_eq!(settings.load().unwrap()["output"], files::text(&starter));
+        files::remove_tree(&starter).unwrap();
+        let custom = folder.join("custom");
+        files::write_private(settings.file(), format!("output={}\n", custom.display()).as_bytes()).unwrap();
+        settings.inherit_electron_library(&legacy);
+        assert_eq!(settings.load().unwrap()["output"], files::text(&custom));
+        files::remove_tree(&folder).unwrap();
+    }
 
     #[test]
     fn keeps_what_was_saved() {

@@ -26,6 +26,7 @@ pub fn find(app: &AppHandle, unpacked: Option<PathBuf>) -> Result<Places, Box<dy
         languages: languages(),
         packaged: sources.is_none(),
         config: data.join("config.ini"),
+        electron_config: std::env::var_os("GARLIC_ELECTRON_CONFIG").map(PathBuf::from),
         data,
         ..Places::default()
     };
@@ -38,6 +39,10 @@ pub fn find(app: &AppHandle, unpacked: Option<PathBuf>) -> Result<Places, Box<dy
         }
         None => {
             places.library = documents.join(LIBRARY);
+            // Electron also used the product name for its userData folder.
+            if places.electron_config.is_none() {
+                places.electron_config = Some(paths.config_dir()?.join(LIBRARY).join("config.ini"));
+            }
             // Next to the exe on Windows. Elsewhere that place is inside the
             // package: closed, or replaced by the next update.
             places.skins = if cfg!(windows) { std::env::current_exe()?.parent().unwrap_or(Path::new(".")).join("Skins") } else { places.data.join("Skins") };

@@ -33,6 +33,7 @@ pub struct Places {
     pub skins: PathBuf,
     pub library: PathBuf,
     pub config: PathBuf,
+    pub electron_config: Option<PathBuf>,
     pub packaged: bool,
     pub version: String,
     /// "WebView2 131.0", for the bug report
@@ -98,6 +99,9 @@ impl App {
     pub fn new(places: Places, host: Arc<dyn Host>) -> Arc<Self> {
         let temp = Arc::new(Temp::new(places.temp.clone()));
         let settings = Settings::new(places.config.clone(), places.library.clone());
+        if let Some(legacy) = &places.electron_config {
+            settings.inherit_electron_library(legacy);
+        }
         let loaded = settings.load().unwrap_or_default();
         i18n::set_language(&i18n::resolve(loaded.key("uiLanguage").text(), &places.languages));
         let work = if places.packaged { places.data.clone() } else { places.resources.clone() };

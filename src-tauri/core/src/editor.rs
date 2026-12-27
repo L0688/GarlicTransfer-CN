@@ -896,6 +896,11 @@ impl App {
                 self.export_archive(&held.originals, &chosen, |output| self.zip(cancel, "pack", &[&held.workspace, output]).map(drop)).map(Value::from)
             }),
             "upload-cloud-selection" | "restore-cloud-selection" => self.operation(None, |cancel| {
+                let restore = name == "restore-cloud-selection";
+                let operation = if restore { "cloud-restore" } else { "cloud-upload" };
+                self.emit_editor("job", json!({"operation": operation}));
+                let preparing = if restore { "Verifying cloud backup…" } else { "Preparing cloud backup…" };
+                self.emit_editor("status", json!({"message": preparing}));
                 let client = crate::cloud::Client::new(&self.load()).ok_or_else(|| Error::new("Sign in to GarlicSaves first."))?;
                 let access = client.list()?;
                 if access.key("write") != &Value::Bool(true) {
@@ -906,10 +911,15 @@ impl App {
                     let folder = self.editor.folder("cloud-")?;
                     let account = options.key("entryId").text().split_once('/').map(|(owner, _)| owner)
                         .filter(|owner| options.key("localSource").text() == "pc" && storage::account_name(owner));
-                    let restore = name == "restore-cloud-selection";
                     let progress = |percent| {
-                        let text = if restore { "Downloading cloud backup" } else { "Uploading to cloud" };
-                        self.emit_editor("status", json!({"message": format!("{text} · {percent}%")}));
+                        let message = if percent == 100 {
+                            if restore { "Verifying cloud backup…".to_string() } else { "Finalizing cloud backup…".to_string() }
+                        } else if restore {
+                            format!("Downloading cloud backup · {percent}%")
+                        } else {
+                            format!("Uploading to cloud · {percent}%")
+                        };
+                        self.emit_editor("status", json!({"message": message}));
                     };
                     if restore {
                         let account = account.ok_or_else(|| Error::new("Choose a game in an account folder."))?;
@@ -938,7 +948,14 @@ impl App {
                     let title = if chosen.title.is_empty() { "LocalFolder" } else { &chosen.title };
                     client.upload(&archive, &format!("{title}.zip"), &chosen.title, cancel, progress)
                 })
-            }),
+            }).inspect(|_| {
+                let message = if name == "restore-cloud-selection" {
+                    "Cloud backup restored. Previous saves are backed up locally."
+                } else {
+                    "Uploaded to My Backups on GarlicSaves."
+                };
+                self.emit_editor("done", json!({"message": message}));
+            }).inspect_err(|error| self.emit_editor("error", json!({"message": error.message}))),
             "export-original-selection" => self.operation(None, |cancel| self.with_storage(options.key("entryId"), options.key("storageRoot"), |library| {
                 let found = self.chosen(options, library, false, cancel)?;
                 let names: HashSet<String> = found.originals.iter().map(|file| files::name_of(&file.path).to_lowercase()).collect();

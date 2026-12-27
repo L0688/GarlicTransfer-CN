@@ -601,6 +601,9 @@ async function releaseSaveTemporary(id) {
 
 // Function = Empty Source
 function emptyLocalMessage() {
+  if (storageInventory.root && !mySaves.length) {
+    return uiText('No saves here yet. Use Save storage to choose your previous GarlicTransfer folder.');
+  }
   return storageInventory.root
     ? uiText('No saves found in this view. Put mixed saves in Saves\\LocalFolder, then refresh.')
     : uiText('Choose Save storage to get started.');
