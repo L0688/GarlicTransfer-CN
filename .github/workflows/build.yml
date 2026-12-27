@@ -303,10 +303,36 @@ jobs:
       - name: Test the portable exe
         shell: pwsh
         run: |
+          # Exercise the normal window lifecycle and check the actual library.
+          Remove-Item Env:GARLIC_SMOKE_TEST -ErrorAction SilentlyContinue
+          $env:GARLIC_DATA = "$env:RUNNER_TEMP\data-portable"
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
           $exe = (Get-Item installer/GarlicTransfer-Portable-*.exe).FullName
           $app = Start-Process -FilePath $exe -PassThru
-          if (-not $app.WaitForExit(90 * 1000)) { $app.Kill(); throw 'The portable exe did not show its interface' }
-          if ($app.ExitCode -ne 0) { throw "The portable exe closed with exit code $($app.ExitCode)" }
+          function Find-Control($names) {
+              $deadline = [DateTime]::UtcNow.AddSeconds(45)
+              do {
+                  $app.Refresh()
+                  if ($app.HasExited) { throw "The portable exe closed early with exit code $($app.ExitCode)" }
+                  if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+                      $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+                      $controls = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+                      $control = $controls | Where-Object { $_.Current.Name -in $names } | Select-Object -First 1
+                      if ($control) { return $control }
+                  }
+                  Start-Sleep -Milliseconds 500
+              } while ([DateTime]::UtcNow -lt $deadline)
+              throw "The portable exe did not show $names"
+          }
+          try {
+              $library = Find-Control @('Library', 'Local files')
+              $library.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+              $null = Find-Control @('Browse Saves')
+              if (!$app.CloseMainWindow() -or !$app.WaitForExit(35000)) { throw 'The portable exe did not close' }
+              if ($app.ExitCode -ne 0) { throw "The portable exe closed with exit code $($app.ExitCode)" }
+          } finally {
+              if (!$app.HasExited) { $app.Kill() }
+          }
 
   build-ios:
     if: ${{ github.server_url == 'https://github.com' && startsWith(github.ref, 'refs/tags/v') }}
