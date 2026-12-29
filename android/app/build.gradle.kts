@@ -8,7 +8,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.garlictransfer.android"
+        // 汉化版独立包名，可与上游版同时安装（namespace 仍保持原 Kotlin 包名）。
+        applicationId = "com.garlictransfer.android.zhcn"
         minSdk = 26
         targetSdk = 35
         versionCode = 2
