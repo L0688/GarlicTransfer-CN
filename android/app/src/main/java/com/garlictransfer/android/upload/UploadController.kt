@@ -99,7 +99,7 @@ object UploadController {
 
     fun signalPower() {
         server?.signalPower()
-        appendLog("[power] power signal sent — waiting for the console")
+        appendLog("[电源] 已发送电源信号，正在等待主机")
         if (_state.value is UploadState.PowerRequired) _state.value = UploadState.Hosting
     }
 
@@ -121,7 +121,7 @@ object UploadController {
                 if (event.step == "upload") _state.value = UploadState.Hosting
             }
             is TransferEvent.PowerRequired -> {
-                appendLog("[power] ${event.message}")
+                appendLog("[电源] ${event.message}")
                 _state.value = UploadState.PowerRequired
             }
             is TransferEvent.Done -> {
@@ -129,7 +129,7 @@ object UploadController {
                 _state.value = UploadState.Done(event.message)
             }
             is TransferEvent.Error -> {
-                appendLog("Error: ${event.message}")
+                appendLog("错误：${event.message}")
                 _state.value = UploadState.Error(event.message)
             }
             else -> appendLog(event.toString())
@@ -152,14 +152,14 @@ object UploadController {
         }
         if (rebootRequested && line.contains("response complete cmd=0x93")) {
             rebootAuthenticated = true
-            appendLog("Reboot authentication acknowledged. Finishing the transfer.")
+            appendLog("重启认证已确认，正在结束传输。")
         }
         if (transferFinished && !rebootRequested && line.contains("response complete cmd=0x94")) {
-            _state.value = UploadState.Done("Save upload completed. The client may reboot to finish.")
+            _state.value = UploadState.Done("存档上传完成，客户端可重启以完成。")
         }
         // The PS5 may close the data channel last (desktop: electron/main.cjs).
         if (rebootAuthenticated && (line.contains("[cmd] session ended:") || line.contains("[data] session ended:"))) {
-            _state.value = UploadState.Done("Save upload and reboot authentication completed.")
+            _state.value = UploadState.Done("存档上传及重启认证已完成。")
         }
     }
 }

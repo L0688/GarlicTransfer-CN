@@ -173,7 +173,7 @@ object RootHelper {
     fun redirectPorts(): String? = runCatching {
         val result = Shell.cmd(*redirectCommands().toTypedArray()).exec()
         if (redirectInPlace(result.out)) null
-        else (result.err + result.out).filter { it.isNotBlank() }.takeLast(3).joinToString(" | ").ifBlank { "iptables gave no rules" }
+        else (result.err + result.out).filter { it.isNotBlank() }.takeLast(3).joinToString(" | ").ifBlank { "iptables 未返回任何规则" }
     }.getOrElse { it.message ?: it.javaClass.simpleName }
 
     fun removeRedirect() {
@@ -186,18 +186,18 @@ object RootHelper {
      */
     fun openPorts(log: (String) -> Unit): PortMode? {
         if (allowLowPorts()) {
-            log("[root] ports 1004-1006 opened (ip_unprivileged_port_start = 1004)")
+            log("[root] 已开放 1004-1006 端口（ip_unprivileged_port_start = 1004）")
             return PortMode.STOCK
         }
         val floor = Ports.unprivilegedPortStart()
-        log("[root] ip_unprivileged_port_start " + (if (floor == null) "does not exist on this kernel (before Linux 4.11)" else "stays at $floor") +
-            ": redirecting the ports with iptables instead")
+        log("[root] ip_unprivileged_port_start " + (if (floor == null) "在此内核中不存在（Linux 4.11 之前）" else "仍为 $floor") +
+            "：改用 iptables 重定向端口")
         val problem = redirectPorts()
         if (problem == null) {
-            log("[root] iptables: TCP 1004/1005 and UDP 1006 go to $REDIRECT_COMMAND_PORT-$REDIRECT_DISCOVERY_PORT until the transfer ends")
+            log("[root] iptables：TCP 1004/1005 和 UDP 1006 将转发到 $REDIRECT_COMMAND_PORT-$REDIRECT_DISCOVERY_PORT，直到传输结束")
             return PortMode.REDIRECT
         }
-        log("[root] iptables could not redirect the ports: $problem")
+        log("[root] iptables 无法重定向端口：$problem")
         removeRedirect()
         return null
     }
@@ -217,8 +217,8 @@ object RootHelper {
     fun diagnostics(context: Context): List<String> {
         val lines = mutableListOf<String>()
         val manager = RootManager.installed(context)
-        lines += "[root] su ${if (suPresent()) "found" else "not visible to this app"}; manager: ${manager?.label ?: "none found"}; " +
-            "shell: ${runCatching { Shell.isAppGrantedRoot() }.getOrNull()?.let { if (it) "root" else "not root" } ?: "not opened yet"}"
+        lines += "[root] su ${if (suPresent()) "已找到" else "对此应用不可见"}; 管理器：${manager?.label ?: "未找到"}; " +
+            "shell：${runCatching { Shell.isAppGrantedRoot() }.getOrNull()?.let { if (it) "root" else "非 root" } ?: "尚未打开"}"
         suVersion()?.let { lines += "[root] su -v: $it" }
         return lines
     }

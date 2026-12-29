@@ -16,7 +16,7 @@ object DeviceAuth {
 
     private fun origin(serverUrl: String): String {
         val value = serverUrl.trim().trimEnd('/')
-        require(value.startsWith("https://", ignoreCase = true)) { "Enter the GarlicSaves server URL (https://…) first." }
+        require(value.startsWith("https://", ignoreCase = true)) { "请先填写 GarlicSaves 服务器地址（https://…）。" }
         return value
     }
 
@@ -33,7 +33,7 @@ object DeviceAuth {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.readBytes()?.toString(Charsets.UTF_8).orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrElse { throw IllegalStateException("GarlicSaves returned an invalid response ($code)") }
+            val json = runCatching { JSONObject(text) }.getOrElse { throw IllegalStateException("GarlicSaves 返回了无效响应（$code）") }
             return code to json
         } finally {
             connection.disconnect()
@@ -42,13 +42,13 @@ object DeviceAuth {
 
     fun start(serverUrl: String, name: String = "GarlicTransfer Android", now: Long = System.currentTimeMillis()): Pending {
         val (code, created) = post("${origin(serverUrl)}/api/v1/device/code", JSONObject().put("name", name.take(64)))
-        if (code !in 200..299) throw IllegalStateException(created.optString("error").ifBlank { "Could not start the authorization" })
+        if (code !in 200..299) throw IllegalStateException(created.optString("error").ifBlank { "无法开始授权" })
         val deviceCode = created.optString("device_code")
         val userCode = created.optString("user_code")
         val uri = created.optString("verification_uri")
-        if (deviceCode.isBlank() || userCode.isBlank() || uri.isBlank()) throw IllegalStateException("GarlicSaves returned an incomplete authorization request")
+        if (deviceCode.isBlank() || userCode.isBlank() || uri.isBlank()) throw IllegalStateException("GarlicSaves 返回的授权请求不完整")
         if (!uri.startsWith("https://", ignoreCase = true)) {
-            throw IllegalStateException("GarlicSaves returned an unsafe authorization link")
+            throw IllegalStateException("GarlicSaves 返回的授权链接不安全")
         }
         val interval = maxOf(3000L, created.optLong("interval", 3) * 1000)
         val expires = created.optLong("expires_in", 600).coerceIn(60, 1800) * 1000
@@ -59,11 +59,11 @@ object DeviceAuth {
     fun poll(serverUrl: String, pending: Pending): Credentials? {
         val (code, result) = post("${origin(serverUrl)}/api/v1/device/token", JSONObject().put("device_code", pending.deviceCode))
         if ((code == 202 && result.optString("status") == "authorization_pending") || code == 429) return null
-        if (code !in 200..299) throw IllegalStateException(result.optString("error").ifBlank { "The authorization failed" })
+        if (code !in 200..299) throw IllegalStateException(result.optString("error").ifBlank { "授权失败" })
         val key = result.optString("worker_key")
         val installation = result.optString("installation_id")
         if (result.optString("status") != "authorized" || key.isBlank() || installation.isBlank()) {
-            throw IllegalStateException("GarlicSaves returned incomplete installation credentials")
+            throw IllegalStateException("GarlicSaves 返回的安装凭据不完整")
         }
         return Credentials(key, installation, result.optString("username"))
     }

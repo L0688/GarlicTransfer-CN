@@ -116,12 +116,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             try {
                 context.contentResolver.openInputStream(request.source)?.use { input ->
                     temp.outputStream().use { input.copyTo(it) }
-                } ?: throw IllegalStateException("could not read the picked file")
+                } ?: throw IllegalStateException("无法读取所选文件")
                 LocalSaves.import(Profiles.dir(context, profile), request.entryId, request.filename, temp)
                 update { it.copy(message = context.getString(R.string.library_imported)) }
                 load()
             } catch (failure: Exception) {
-                update { it.copy(message = failure.message ?: "import failed") }
+                update { it.copy(message = failure.message ?: "导入失败") }
             } finally {
                 temp.delete()
             }
@@ -138,14 +138,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val resolver = context.contentResolver
                 val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
                 val created = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", staged.name)
-                    ?: throw IllegalStateException("the chosen folder refused the export")
+                    ?: throw IllegalStateException("所选文件夹拒绝写入导出文件")
                 resolver.openOutputStream(created)?.use { output ->
                     staged.inputStream().use { it.copyTo(output) }
-                } ?: throw IllegalStateException("could not write to the chosen folder")
+                } ?: throw IllegalStateException("无法写入所选文件夹")
                 staged.delete()
                 update { it.copy(message = context.getString(R.string.library_exported)) }
             } catch (failure: Exception) {
-                update { it.copy(message = failure.message ?: "export failed") }
+                update { it.copy(message = failure.message ?: "导出失败") }
             }
         }
     }

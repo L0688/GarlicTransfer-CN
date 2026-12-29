@@ -145,7 +145,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                 update { it.copy(phase = ConsolePhase.Browsing) }
             }
             is TransferEvent.Downloaded -> {
-                appendLog("Downloaded ${event.entryIds.size} entr${if (event.entryIds.size == 1) "y" else "ies"}")
+                appendLog("已下载 ${event.entryIds.size} 个条目")
                 update { it.copy(selected = it.selected - event.entryIds.toSet()) }
             }
             is TransferEvent.Done -> {
@@ -153,7 +153,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                 update { it.copy(phase = ConsolePhase.Done) }
             }
             is TransferEvent.Error -> {
-                appendLog("Error: ${event.message}")
+                appendLog("错误：${event.message}")
                 update { it.copy(phase = ConsolePhase.Failed, error = event.message) }
             }
         }
@@ -251,7 +251,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                 update { it.copy(hasMetadata = true) }
             } catch (failure: Exception) {
                 val message = failure.message ?: failure.javaClass.simpleName
-                appendLog("Error: $message")
+                appendLog("错误：$message")
                 appendFailureDetails(failure)
                 update { it.copy(phase = ConsolePhase.Failed, error = message) }
             }
@@ -272,7 +272,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                 activeSession.downloadEntries(ids)
             } catch (failure: Exception) {
                 val message = failure.message ?: failure.javaClass.simpleName
-                appendLog("Error: $message")
+                appendLog("错误：$message")
                 appendFailureDetails(failure)
                 update { it.copy(phase = ConsolePhase.Failed, error = message) }
             }
@@ -291,7 +291,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                 activeSession.finishAndReboot()
             } catch (failure: Exception) {
                 val message = failure.message ?: failure.javaClass.simpleName
-                appendLog("Error: $message")
+                appendLog("错误：$message")
                 appendFailureDetails(failure)
                 update { it.copy(phase = ConsolePhase.Failed, error = message) }
             }
@@ -308,7 +308,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         // Volunteer workers need the GarlicSaves key: say so before listening.
         if (settings.useRemoteOracle && settings.workerKey.isBlank()) {
             val message = getApplication<Application>().getString(R.string.garlic_key_missing)
-            appendLog("[pair] $message")
+            appendLog("[配对] $message")
             update { it.copy(error = message) }
             return
         }
@@ -333,7 +333,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         update { it.copy(pairingActive = true, error = null) }
         // The wait can last 30 minutes: the phone must not cut it when its screen turns off.
         TransferKeepAlive.start(getApplication(), getApplication<Application>().getString(R.string.keepalive_browse))
-        appendLog("[pair] pairing listener starting; select “GarlicTransfer Pairing” on the PS5")
+        appendLog("[配对] 配对监听已启动；请在 PS5 上选择“GarlicTransfer Pairing”")
         pairingJob = pairingScope.launch {
             var portMode: PortMode? = null
             var options = baseOptions
@@ -357,7 +357,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                             replyPort = RootHelper.REDIRECT_REPLY_PORT,
                         )
                     }
-                    appendLog("[pair] root: ports 1004–1006 opened until pairing ends")
+                    appendLog("[配对] 已通过 root 开放 1004–1006 端口，直到配对结束")
                 }
                 val deriver = if (settings.useRemoteOracle && settings.serverUrl.isNotBlank()) {
                     HtosDeriver(settings.serverUrl, settings.workerKey, onLog = { appendLog(it) }, sleeper = stop::sleep)
@@ -365,14 +365,14 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                     OracleDeriver(settings.oracleHost, settings.oraclePort)
                 }
                 Pairing.pair(options, deriver, listener, stop)
-                appendLog("[pair] pairing saved for this PS5; return to its home screen, then browse saves")
+                appendLog("[配对] 已为这台 PS5 保存配对信息；请返回其主屏幕，然后浏览存档")
                 update { it.copy(hasPairing = true) }
             } catch (stopped: Pairing.Stopped) {
-                appendLog("[pair] cancelled")
+                appendLog("[配对] 已取消")
             } catch (failure: Exception) {
                 val message = failure.message
-                // Pairing already wrote its own "Error: …" line: no second copy.
-                if (!message.isNullOrEmpty() && ui.log.lastOrNull { !it.detail }?.text?.startsWith("Error:") != true) appendLog("[pair] $message")
+                // Pairing already wrote its own "错误：…" line: no second copy.
+                if (!message.isNullOrEmpty() && ui.log.lastOrNull { !it.detail }?.text?.startsWith("错误：") != true) appendLog("[配对] $message")
                 appendFailureDetails(failure)
                 if (!message.isNullOrEmpty()) update { it.copy(error = message) }
             } finally {

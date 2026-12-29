@@ -120,8 +120,8 @@ class UploadService : Service() {
             val settings = AppSettings.load(this)
             val profileDir = File(profile)
             val sourceMetadata = File(profileDir, "metadata.db")
-            if (!sourceMetadata.isFile) throw IllegalStateException("this profile has no metadata.db; browse the console first")
-            if (entryIds.isEmpty()) throw IllegalStateException("select at least one downloaded save to upload")
+            if (!sourceMetadata.isFile) throw IllegalStateException("此档案没有 metadata.db，请先浏览主机")
+            if (entryIds.isEmpty()) throw IllegalStateException("请至少选择一个已下载的存档来上传")
             val uploadDir = File(profileDir, "upload")
             val uploadMetadata = File(uploadDir, "metadata.db")
             val uploadManifest = File(uploadDir, "manifest.json")
@@ -135,7 +135,7 @@ class UploadService : Service() {
                 profileDir,
                 uploadManifest,
             )
-            UploadController.appendLog("Upload metadata ready: ${entryIds.size} entr${if (entryIds.size == 1) "y" else "ies"} for $userName")
+            UploadController.appendLog("上传元数据已就绪：${entryIds.size} 个条目，用户 $userName")
             // Older kernels: root redirects 1004-1006 to high ports (RootHelper.openPorts).
             val redirect = UploadController.portMode == PortMode.REDIRECT
             val config = UploadConfig(
@@ -165,8 +165,8 @@ class UploadService : Service() {
             // Stopped while it was starting: nothing may stay open.
             if (stopping.get()) UploadController.stopServer()
         } catch (failure: Exception) {
-            UploadController.appendLog("Error: ${failure.message ?: failure.javaClass.simpleName}")
-            UploadController.setState(UploadState.Error(failure.message ?: "the upload server failed to start"))
+            UploadController.appendLog("错误：${failure.message ?: failure.javaClass.simpleName}")
+            UploadController.setState(UploadState.Error(failure.message ?: "上传服务器启动失败"))
         }
     }
 

@@ -85,7 +85,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 runCatching { openLink(pending.verificationUri) }
                 var credentials: DeviceAuth.Credentials? = null
                 while (credentials == null) {
-                    if (System.currentTimeMillis() > pending.expiresAtMs) throw IllegalStateException("The code expired. Try again.")
+                    if (System.currentTimeMillis() > pending.expiresAtMs) throw IllegalStateException("验证码已过期，请重试。")
                     delay(pending.intervalMs)
                     credentials = withContext(Dispatchers.IO) { DeviceAuth.poll(server, pending) }
                 }
