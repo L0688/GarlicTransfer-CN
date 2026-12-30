@@ -69,7 +69,8 @@ class ConsoleSession(
             "[settings] keys: " +
                 (if (settings.useRemoteOracle) "GarlicSaves (${settings.serverUrl}, key ${if (settings.workerKey.isBlank()) "missing" else "set"})"
                 else "local oracle ${settings.oracleHost}:${settings.oraclePort}") +
-                "; hardware ID setting ${settings.hardware}; prefer IPv6 ${settings.preferIpv6}",
+                "; hardware ID setting ${settings.hardware}; prefer IPv6 ${settings.preferIpv6}" +
+                "; upload global IPv6 ${settings.uploadGlobalIpv6}",
         )
         detail("[ddp] discovery and LAUNCH4 to ${console.host}:${Ddp.DEFAULT_PORT}")
         val response = Ddp.launchConsole(console.host)

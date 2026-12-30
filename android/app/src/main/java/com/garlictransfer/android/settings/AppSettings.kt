@@ -12,6 +12,8 @@ data class AppSettings(
     val oraclePort: Int = 9022,
     val hardware: Int = 0,
     val preferIpv6: Boolean = false,
+    /** Send-back: announce this device's global IPv6 instead of the link-local address to a hardware-3 PS5. */
+    val uploadGlobalIpv6: Boolean = false,
     val systemVersion: String = "14200007",
     val rootNoticeHidden: Boolean = false,
     /** What was chosen when the root message was hidden: with root, or the try without it. */
@@ -31,6 +33,7 @@ data class AppSettings(
         setProperty("oraclePort", oraclePort.toString())
         setProperty("hardware", hardware.toString())
         setProperty("preferIpv6", preferIpv6.toString())
+        setProperty("uploadGlobalIpv6", uploadGlobalIpv6.toString())
         setProperty("systemVersion", systemVersion)
         setProperty("rootNoticeHidden", rootNoticeHidden.toString())
         setProperty("uploadWithRoot", uploadWithRoot.toString())
@@ -61,6 +64,7 @@ data class AppSettings(
                 oraclePort = props.getProperty("oraclePort", "9022").toIntOrNull()?.takeIf { it in 1..65535 } ?: 9022,
                 hardware = props.getProperty("hardware", "0").toIntOrNull() ?: 0,
                 preferIpv6 = props.getProperty("preferIpv6", "false").toBoolean(),
+                uploadGlobalIpv6 = props.getProperty("uploadGlobalIpv6", "false").toBoolean(),
                 systemVersion = props.getProperty("systemVersion", "14200007"),
                 rootNoticeHidden = props.getProperty("rootNoticeHidden", "false").toBoolean(),
                 uploadWithRoot = props.getProperty("uploadWithRoot", "true").toBoolean(),

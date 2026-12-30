@@ -109,6 +109,8 @@
     <string name="settings_oracle_port">Local oracle port</string>
     <string name="settings_hardware">Hardware override (0 = auto, 1/2/3)</string>
     <string name="settings_prefer_ipv6">Prefer IPv6 channels</string>
+    <string name="settings_upload_global_ipv6">Send-back: use the global IPv6 address</string>
+    <string name="settings_upload_global_ipv6_hint">For hardware-3 consoles that won\'t connect to the link-local fe80:: address: tell the PS5 this phone\'s global IPv6 (2000::/3, main IPv6) instead. Falls back to fe80:: when there is no global IPv6 on the adapter the PS5 reaches.</string>
     <string name="settings_system_version">System version override</string>
     <string name="settings_save">Save settings</string>
     <string name="settings_saved">Settings saved</string>

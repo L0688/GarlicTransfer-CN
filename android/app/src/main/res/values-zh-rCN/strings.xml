@@ -107,7 +107,9 @@
     <string name="settings_oracle_host">本地 oracle 主机</string>
     <string name="settings_oracle_port">本地 oracle 端口</string>
     <string name="settings_hardware">硬件覆盖（0 = 自动，1/2/3）</string>
-    <string name="settings_prefer_ipv6">优先使用 IPv6 通道</string>
+    <string name="settings_prefer_ipv6">优先使用 IPv6 通道（仅浏览/下载/配对）</string>
+    <string name="settings_upload_global_ipv6">回传时广播全局 IPv6 地址（主 IPv6）</string>
+    <string name="settings_upload_global_ipv6_hint">适用于连不上链路本地 fe80:: 地址的硬件 3 主机：改为把手机在 PS5 可达网卡上的全局 IPv6（2000::/3，即主 IPv6）告诉 PS5。若该网卡没有全局 IPv6，仍回退到 fe80::。</string>
     <string name="settings_system_version">系统版本覆盖</string>
     <string name="settings_save">保存设置</string>
     <string name="settings_saved">设置已保存</string>

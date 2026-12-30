@@ -57,6 +57,14 @@ internal fun wantsExtendedConsoleInfo(body: ByteArray): Boolean =
         leReader(body).apply { position(44) }.int == 3 &&
         body.copyOfRange(EXTENDED_FLAG_OFFSET, EXTENDED_FLAG_OFFSET + 4).contentEquals(EXTENDED_REQUEST_FLAG)
 
+/** Global unicast IPv6 (2000::/3) only: link-local fe80::, unique-local fc00::/7 and IPv4-mapped addresses don't count. */
+internal fun pickGlobalIpv6(addresses: List<InetAddress>): ByteArray? =
+    addresses
+        .filterIsInstance<Inet6Address>()
+        .map { it.address }
+        .filter { !isIpv4MappedBytes(it) && (it[0].toInt() and 0xE0) == 0x20 }
+        .minByOrNull { BigInteger(1, it) }
+
 private val IPV4_REGEX = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")
 
 internal fun parseIpv4Bytes(text: String): ByteArray? {
@@ -333,8 +341,8 @@ class UploadServer(
         return bytes.size == 4 || isIpv4MappedBytes(bytes)
     }
 
-    /** Finds the link-local IPv6 address on the adapter carrying [socket]'s local endpoint. */
-    private fun localLinkLocal(socket: Socket): ByteArray {
+    /** All addresses on the adapter carrying [socket]'s local endpoint. */
+    private fun adapterAddresses(socket: Socket): List<InetAddress> {
         val local = socket.localAddress?.address
             ?: throw DtException("hardware-3 transfers need IPv6 on the adapter used by this connection; enable IPv6 and retry")
         val normalized = if (isIpv4MappedBytes(local)) local.copyOfRange(12, 16) else local
@@ -342,13 +350,18 @@ class UploadServer(
             ?: throw DtException("hardware-3 transfers need IPv6 on the adapter used by this connection; enable IPv6 and retry")
         for (iface in interfaces) {
             val addresses = iface.inetAddresses.toList()
-            if (addresses.none { it.address.contentEquals(normalized) }) continue
-            val candidates = addresses
-                .filterIsInstance<Inet6Address>()
-                .filter { it.isLinkLocalAddress && !isIpv4MappedBytes(it.address) }
-            if (candidates.isNotEmpty()) {
-                return candidates.minByOrNull { BigInteger(1, it.address) }!!.address
-            }
+            if (addresses.any { it.address.contentEquals(normalized) }) return addresses
+        }
+        throw DtException("hardware-3 transfers need IPv6 on the adapter used by this connection; enable IPv6 and retry")
+    }
+
+    /** Finds the link-local IPv6 address on the adapter carrying [socket]'s local endpoint. */
+    private fun localLinkLocal(socket: Socket): ByteArray {
+        val candidates = adapterAddresses(socket)
+            .filterIsInstance<Inet6Address>()
+            .filter { it.isLinkLocalAddress && !isIpv4MappedBytes(it.address) }
+        if (candidates.isNotEmpty()) {
+            return candidates.minByOrNull { BigInteger(1, it.address) }!!.address
         }
         throw DtException("hardware-3 transfers need IPv6 on the adapter used by this connection; enable IPv6 and retry")
     }
@@ -405,6 +418,14 @@ class UploadServer(
             val linkLocal = localLinkLocal(socket)
             prepareIpv6DataListener()
             log("[compat] hardware 3: extended console info and IPv6 data")
+            if (config.advertiseGlobalIpv6) {
+                val global = pickGlobalIpv6(adapterAddresses(socket))
+                if (global != null) {
+                    log("[compat] advertising the global IPv6 data address")
+                    return global to true
+                }
+                log("[compat] no global IPv6 on the adapter facing the PS5; using the link-local address")
+            }
             return linkLocal to true
         } catch (failure: Exception) {
             if (!ipv4Command(socket)) throw failure

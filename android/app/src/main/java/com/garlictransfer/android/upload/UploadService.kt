@@ -152,6 +152,7 @@ class UploadService : Service() {
                 oraclePort = settings.oraclePort,
                 systemVersion = settings.systemVersion,
                 useLocalPsk = false,
+                advertiseGlobalIpv6 = settings.uploadGlobalIpv6,
             )
             val deriver = if (settings.useRemoteOracle && settings.serverUrl.isNotBlank()) {
                 HtosDeriver(settings.serverUrl, settings.workerKey, onLog = UploadController::appendLog)

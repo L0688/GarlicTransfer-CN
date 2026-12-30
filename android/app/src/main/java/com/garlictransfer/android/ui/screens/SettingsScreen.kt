@@ -50,6 +50,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     var oraclePort by mutableStateOf("")
     var hardware by mutableStateOf("0")
     var preferIpv6 by mutableStateOf(false)
+    var uploadGlobalIpv6 by mutableStateOf(false)
     var pairWaitMinutes by mutableStateOf(5)
     var systemVersion by mutableStateOf("")
     var savedTick by mutableStateOf(false)
@@ -67,6 +68,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         oraclePort = settings.oraclePort.toString()
         hardware = settings.hardware.toString()
         preferIpv6 = settings.preferIpv6
+        uploadGlobalIpv6 = settings.uploadGlobalIpv6
         pairWaitMinutes = settings.pairWaitMinutes
         systemVersion = settings.systemVersion
         authorizedUser = settings.authorizedUser
@@ -126,6 +128,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 oraclePort = oraclePort.trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 9022,
                 hardware = hardware.trim().toIntOrNull()?.coerceIn(0, 3) ?: 0,
                 preferIpv6 = preferIpv6,
+                uploadGlobalIpv6 = uploadGlobalIpv6,
                 pairWaitMinutes = pairWaitMinutes,
                 systemVersion = systemVersion.trim().ifEmpty { "14200007" },
                 authorizedUser = authorizedUser,
@@ -214,6 +217,16 @@ fun SettingsScreen(vm: SettingsViewModel = viewModel()) {
                     label = stringResource(R.string.settings_prefer_ipv6),
                     checked = vm.preferIpv6,
                     onChange = { vm.preferIpv6 = it },
+                )
+                SettingsToggle(
+                    label = stringResource(R.string.settings_upload_global_ipv6),
+                    checked = vm.uploadGlobalIpv6,
+                    onChange = { vm.uploadGlobalIpv6 = it },
+                )
+                Text(
+                    stringResource(R.string.settings_upload_global_ipv6_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 // GarlicTransfer Enhanced 0.5.5: how long pairing waits (5 to 30 minutes).
                 Text(stringResource(R.string.settings_pair_wait), style = MaterialTheme.typography.bodyMedium)

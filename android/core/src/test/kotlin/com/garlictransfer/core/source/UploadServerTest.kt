@@ -174,6 +174,26 @@ class UploadServerTest {
     }
 
     @Test
+    fun `global IPv6 picks the lowest 2000::3 address and ignores the rest`() {
+        fun addr(hex: String) = java.net.InetAddress.getByAddress(hex.hexToBytes())
+        val mixed = listOf(
+            addr("fe800000000000000000000000001234"),
+            addr("fd120000000000000000000000001234"),
+            addr("00000000000000000000000000000001"),
+            addr("00000000000000000000ffff0a090807"),
+            addr("240882784284102093264a7d963248c4"),
+            addr("240882784284102044bc72fffef03ce0"),
+            java.net.InetAddress.getByName("10.9.8.7"),
+        )
+        assertArrayEquals(
+            "240882784284102044bc72fffef03ce0".hexToBytes(),
+            pickGlobalIpv6(mixed),
+        )
+        assertTrue(pickGlobalIpv6(mixed.filterNot { it.address.size == 16 && it.address[0].toInt() == 0x24 }) == null)
+        assertTrue(pickGlobalIpv6(emptyList()) == null)
+    }
+
+    @Test
     fun `hardware 3 on an IPv4 connection falls back to legacy console info`() {
         val cmd = TestPorts.take(); val data = TestPorts.take(); val ddp = TestPorts.take()
         val events = Events()

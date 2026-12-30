@@ -69,6 +69,12 @@ data class UploadConfig(
     val hostName: String = "GarlicTransfer",
     val bindAddress: String? = null,
     val advertiseAddress: String? = null,
+    /**
+     * Hardware-3 send-back: give the PS5 this adapter's global IPv6 (2000::/3)
+     * instead of its link-local fe80:: address when it has one (save-garage's
+     * "main IPv6" switch: some PS5s won't open the data connection to fe80::).
+     */
+    val advertiseGlobalIpv6: Boolean = false,
     val useLocalPsk: Boolean = false,
     val uploadKind: String = "save",
     val autoPowerDelayMs: Long? = null,
