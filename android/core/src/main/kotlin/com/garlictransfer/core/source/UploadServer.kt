@@ -43,9 +43,19 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private const val POWER_REQUEST_BODY_SIZE = 88
+private const val EXTENDED_FLAG_OFFSET = 52
+private val EXTENDED_REQUEST_FLAG = byteArrayOf(1.toByte(), 0, 0, 0)
 private const val ECHO_QUIRK_SIZE = 4_000_000L
 private const val SESSION_TIMEOUT_MS = 0
 private const val POWER_TIMEOUT_SECONDS = 310L
+
+// A PS5 sends 01000000 at bytes 52-55 of its power request (0x91/0x93) only
+// when it reads the newer console-info layout and connects for data over IPv6;
+// 00000000 (even on hardware 3) expects the original reply byte for byte.
+internal fun wantsExtendedConsoleInfo(body: ByteArray): Boolean =
+    body.size >= POWER_REQUEST_BODY_SIZE &&
+        leReader(body).apply { position(44) }.int == 3 &&
+        body.copyOfRange(EXTENDED_FLAG_OFFSET, EXTENDED_FLAG_OFFSET + 4).contentEquals(EXTENDED_REQUEST_FLAG)
 
 private val IPV4_REGEX = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")
 
@@ -153,6 +163,9 @@ internal fun buildConsoleInfo(
     }
     return body
 }
+
+internal fun describeAddress(bytes: ByteArray): String =
+    runCatching { InetAddress.getByAddress(bytes).hostAddress }.getOrElse { bytes.toHex() }
 
 /**
  * Upload path: emulates a PS5 "source" console on this device (port of poc/dt_source.py).
@@ -381,9 +394,13 @@ class UploadServer(
         }
     }
 
-    /** Picks the data address + console-info layout; hardware 3 uses IPv6, with an IPv4 compat fallback. */
-    private fun powerDataAddress(socket: Socket, hardware: Int): Pair<ByteArray, Boolean> {
+    /** Picks the data address + console-info layout; only a hardware-3 PS5 that asks for it gets the extended IPv6 layout. */
+    private fun powerDataAddress(socket: Socket, hardware: Int, extendedRequested: Boolean): Pair<ByteArray, Boolean> {
         if (hardware != 3) return dataAddress to false
+        if (!extendedRequested) {
+            log("[compat] hardware 3 did not ask for the extended console info: legacy console info and IPv4 data")
+            return dataAddress to false
+        }
         try {
             val linkLocal = localLinkLocal(socket)
             prepareIpv6DataListener()
@@ -596,10 +613,14 @@ class UploadServer(
                         val reader = leReader(body)
                         val hardware = reader.apply { position(44) }.int
                         val productCode = reader.apply { position(48) }.int
+                        val extendedFlag = reader.apply { position(EXTENDED_FLAG_OFFSET) }.int
+                        val extendedRequested = wantsExtendedConsoleInfo(body)
                         val npEnv = body.copyOfRange(56, 73)
                         val versionA = reader.apply { position(76) }.int
                         val versionB = reader.apply { position(84) }.int
-                        val (address, extended) = powerDataAddress(socket, hardware)
+                        log("[compat] power request hardware=$hardware extendedFlag=0x%x product=0x%x".format(extendedFlag, productCode))
+                        val (address, extended) = powerDataAddress(socket, hardware, extendedRequested)
+                        log("[compat] console info advertises data address ${describeAddress(address)} extended=$extended")
                         responseBody = consoleInfo(hardware, productCode, npEnv, versionA, versionB, address, extended)
                         if (header.cmd == 0x91) {
                             cachePairingPrefix(body)

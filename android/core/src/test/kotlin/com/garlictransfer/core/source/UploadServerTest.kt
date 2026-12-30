@@ -136,6 +136,44 @@ class UploadServerTest {
     }
 
     @Test
+    fun `extended console info is only wanted when hardware 3 sets the request flag`() {
+        assertTrue(wantsExtendedConsoleInfo(Power.buildPowerRequestBody(0x14420001, 3, "5C843CC6D727", Power.accountHashPrefix("72623859790382856"))))
+        val cleared = Power.buildPowerRequestBody(0x14420001, 3, "5C843CC6D727", Power.accountHashPrefix("72623859790382856"))
+        cleared.fill(0, 52, 56)
+        assertFalse(wantsExtendedConsoleInfo(cleared))
+        assertFalse(wantsExtendedConsoleInfo(Power.buildPowerRequestBody(0x13600007, 2, "5C843CC6D727", Power.accountHashPrefix("72623859790382856"))))
+        assertFalse(wantsExtendedConsoleInfo(ByteArray(87) { 1 }))
+    }
+
+    @Test
+    fun `hardware 3 without the extended request flag gets the legacy console info`() {
+        val cmd = TestPorts.take(); val data = TestPorts.take(); val ddp = TestPorts.take()
+        val events = Events()
+        val config = newConfig(cmd, data, ddp, File(tempDir, "metadata.db"), tempDir)
+            .copy(autoPowerDelayMs = 50, advertiseAddress = "10.9.8.7")
+        val body = Power.buildPowerRequestBody(0x14420001, 3, "5C843CC6D727", Power.accountHashPrefix("72623859790382856"))
+        body.fill(0, 52, 56)
+        startServer(config, events).use {
+            FakeConsole("127.0.0.1", cmd).use { client ->
+                client.handshake()
+                client.request(0x91, body)
+                assertEquals(33L, client.readResponse().first.result)
+                val (response, info) = client.readResponse()
+                assertEquals(0x91, response.cmd)
+                assertEquals(0L, response.result)
+                assertEquals(72, info.size)
+                assertEquals(3, leReader(info).apply { position(8) }.int)
+                assertEquals(1, leReader(info).apply { position(16) }.short.toInt())
+                assertEquals(1, leReader(info).apply { position(40) }.int)
+                assertArrayEquals("00000000000000000000ffff0a090807".hexToBytes(), info.copyOfRange(48, 64))
+            }
+            assertTrue(events.waitForLog("hardware 3 did not ask for the extended console info"))
+            assertTrue(events.waitForLog("extendedFlag=0x0"))
+            assertTrue(events.waitForLog("extended=false"))
+        }
+    }
+
+    @Test
     fun `hardware 3 on an IPv4 connection falls back to legacy console info`() {
         val cmd = TestPorts.take(); val data = TestPorts.take(); val ddp = TestPorts.take()
         val events = Events()
