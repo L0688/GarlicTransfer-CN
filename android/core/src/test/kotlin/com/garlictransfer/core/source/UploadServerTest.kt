@@ -105,6 +105,64 @@ class UploadServerTest {
     // --- Command channel ---
 
     @Test
+    fun `console info supports the extended hardware 3 layout`() {
+        val address = packedDataAddress("fe80::1234")
+        val extended = buildConsoleInfo(
+            "A1B2C3D4E5F6".hexToBytes(), 3, 0x284, "np_environment".toByteArray(), 0x14230000, 0x14230000,
+            address, extended = true,
+        )
+        assertEquals(72, extended.size)
+        assertArrayEquals("a1b2c3d4e5f6".hexToBytes(), extended.copyOfRange(0, 6))
+        assertEquals(1, extended[6].toInt())
+        assertEquals(3, leReader(extended).apply { position(8) }.int)
+        assertEquals(0x284, leReader(extended).apply { position(12) }.int)
+        assertEquals(0, leReader(extended).apply { position(16) }.short.toInt())
+        assertEquals(1, leReader(extended).apply { position(18) }.short.toInt())
+        assertEquals('n'.code.toByte(), extended[20])
+        assertEquals(0x14230000, leReader(extended).apply { position(32) }.int)
+        assertEquals(0x14230000, leReader(extended).apply { position(40) }.int)
+        assertEquals(1, leReader(extended).apply { position(48) }.int)
+        assertEquals(0x14230000, leReader(extended).apply { position(52) }.int)
+        assertArrayEquals(address, extended.copyOfRange(56, 72))
+
+        val legacy = buildConsoleInfo(
+            "A1B2C3D4E5F6".hexToBytes(), 3, 0x284, "np_environment".toByteArray(), 0x14230000, 0x14230000,
+            packedDataAddress("10.9.8.7"), extended = false,
+        )
+        assertEquals(1, leReader(legacy).apply { position(16) }.short.toInt())
+        assertEquals(1, leReader(legacy).apply { position(40) }.int)
+        assertEquals(0x14230000, leReader(legacy).apply { position(44) }.int)
+        assertArrayEquals("00000000000000000000ffff0a090807".hexToBytes(), legacy.copyOfRange(48, 64))
+    }
+
+    @Test
+    fun `hardware 3 on an IPv4 connection falls back to legacy console info`() {
+        val cmd = TestPorts.take(); val data = TestPorts.take(); val ddp = TestPorts.take()
+        val events = Events()
+        val config = newConfig(cmd, data, ddp, File(tempDir, "metadata.db"), tempDir)
+            .copy(autoPowerDelayMs = 50, advertiseAddress = "10.9.8.7")
+        val body = Power.buildPowerRequestBody(0x14230000, 3, "5C843CC6D727", Power.accountHashPrefix("72623859790382856"))
+        startServer(config, events).use {
+            FakeConsole("127.0.0.1", cmd).use { client ->
+                client.handshake()
+                client.request(0x91, body)
+                assertEquals(33L, client.readResponse().first.result)
+                val (response, info) = client.readResponse()
+                assertEquals(0x91, response.cmd)
+                assertEquals(0L, response.result)
+                assertEquals(72, info.size)
+                assertEquals(3, leReader(info).apply { position(8) }.int)
+                assertEquals(1, leReader(info).apply { position(16) }.short.toInt())
+                assertEquals(0x14230000, leReader(info).apply { position(32) }.int)
+                assertEquals(1, leReader(info).apply { position(40) }.int)
+                assertEquals(0x14230000, leReader(info).apply { position(44) }.int)
+                assertArrayEquals("00000000000000000000ffff0a090807".hexToBytes(), info.copyOfRange(48, 64))
+            }
+            assertTrue(events.waitForLog("hardware 3 without IPv6"))
+        }
+    }
+
+    @Test
     fun `power request waits then answers with console info and the session continues`() {
         val cmd = TestPorts.take(); val data = TestPorts.take(); val ddp = TestPorts.take()
         val events = Events()

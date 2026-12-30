@@ -24,14 +24,18 @@ import com.garlictransfer.core.util.recvExact
 import com.garlictransfer.core.util.toHex
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.math.BigInteger
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.StandardProtocolFamily
+import java.nio.channels.ServerSocketChannel
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -108,6 +112,48 @@ internal fun packedDataAddress(text: String): ByteArray {
     return ipv4MappedBytes(v4)
 }
 
+internal fun isIpv4MappedBytes(bytes: ByteArray): Boolean =
+    bytes.size == 16 &&
+        bytes[10] == 0xFF.toByte() &&
+        bytes[11] == 0xFF.toByte() &&
+        (0 until 10).all { bytes[it] == 0.toByte() }
+
+/** Builds the 72-byte console info answer; [extended] is the hardware-3 PS5 Pro layout. */
+internal fun buildConsoleInfo(
+    hostId: ByteArray,
+    hardware: Int,
+    productCode: Int,
+    npEnv: ByteArray,
+    versionA: Int,
+    versionB: Int,
+    address: ByteArray,
+    extended: Boolean,
+): ByteArray {
+    require(address.size == 16) { "data address must contain 16 bytes" }
+    val body = ByteArray(72)
+    System.arraycopy(hostId, 0, body, 0, minOf(hostId.size, 6))
+    body[6] = 1
+    val writer = leReader(body)
+    writer.putInt(8, hardware)
+    writer.putInt(12, productCode)
+    writer.putShort(18, 1)
+    System.arraycopy(npEnv, 0, body, 20, minOf(npEnv.size, 17))
+    writer.putInt(32, versionA)
+    if (extended) {
+        writer.putShort(16, 0)
+        writer.putInt(40, versionA)
+        writer.putInt(48, 1)
+        writer.putInt(52, versionB)
+        System.arraycopy(address, 0, body, 56, 16)
+    } else {
+        writer.putShort(16, 1)
+        writer.putInt(40, 1)
+        writer.putInt(44, versionB)
+        System.arraycopy(address, 0, body, 48, 16)
+    }
+    return body
+}
+
 /**
  * Upload path: emulates a PS5 "source" console on this device (port of poc/dt_source.py).
  * Binds UDP [UploadConfig.discoveryPort] plus TCP command/data ports — the stock ports
@@ -143,6 +189,7 @@ class UploadServer(
     private var replySocket: DatagramSocket? = null
     private var commandListener: ServerSocket? = null
     private var dataListener: ServerSocket? = null
+    private var ipv6DataListener: ServerSocket? = null
     private val random = SecureRandom()
 
     val isRunning: Boolean
@@ -204,7 +251,9 @@ class UploadServer(
     private fun stop(error: String?) {
         val toJoin: List<Thread>
         synchronized(stateLock) {
-            if (!running && discoverySocket == null && commandListener == null && dataListener == null) return
+            if (!running && discoverySocket == null && commandListener == null && dataListener == null &&
+                ipv6DataListener == null
+            ) return
             running = false
             sawB3 = false
             runCatching { discoverySocket?.close() }
@@ -212,9 +261,11 @@ class UploadServer(
             replySocket = null
             runCatching { commandListener?.close() }
             runCatching { dataListener?.close() }
+            runCatching { ipv6DataListener?.close() }
             discoverySocket = null
             commandListener = null
             dataListener = null
+            ipv6DataListener = null
             powerLatch.countDown()
             for (session in sessions) runCatching { session.close() }
             sessions.clear()
@@ -257,11 +308,92 @@ class UploadServer(
         return thread
     }
 
-    private fun selectDeriver(socket: Socket): KeyDeriver {
+    private fun selectDeriver(): KeyDeriver {
         deriverOverride?.let { return it }
-        val remote = (socket.remoteSocketAddress as? InetSocketAddress)?.address
-        if (config.useLocalPsk || remote is Inet6Address) return LocalPskDeriver()
+        if (config.useLocalPsk) return LocalPskDeriver()
         return OracleDeriver(config.oracleHost, config.oraclePort)
+    }
+
+    /** True when [socket]'s local side is IPv4 or an IPv4-mapped dual-stack address. */
+    private fun ipv4Command(socket: Socket): Boolean {
+        val bytes = socket.localAddress?.address ?: return false
+        return bytes.size == 4 || isIpv4MappedBytes(bytes)
+    }
+
+    /** Finds the link-local IPv6 address on the adapter carrying [socket]'s local endpoint. */
+    private fun localLinkLocal(socket: Socket): ByteArray {
+        val local = socket.localAddress?.address
+            ?: throw DtException("hardware-3 transfers need IPv6 on the adapter used by this connection; enable IPv6 and retry")
+        val normalized = if (isIpv4MappedBytes(local)) local.copyOfRange(12, 16) else local
+        val interfaces = NetworkInterface.getNetworkInterfaces()
+            ?: throw DtException("hardware-3 transfers need IPv6 on the adapter used by this connection; enable IPv6 and retry")
+        for (iface in interfaces) {
+            val addresses = iface.inetAddresses.toList()
+            if (addresses.none { it.address.contentEquals(normalized) }) continue
+            val candidates = addresses
+                .filterIsInstance<Inet6Address>()
+                .filter { it.isLinkLocalAddress && !isIpv4MappedBytes(it.address) }
+            if (candidates.isNotEmpty()) {
+                return candidates.minByOrNull { BigInteger(1, it.address) }!!.address
+            }
+        }
+        throw DtException("hardware-3 transfers need IPv6 on the adapter used by this connection; enable IPv6 and retry")
+    }
+
+    private fun prepareIpv6DataListener() {
+        synchronized(stateLock) {
+            if (ipv6DataListener != null) return
+            if (dataListener?.localAddress is Inet6Address) {
+                // Android (and dual-stack JDKs) bind wildcard listeners to :: and accept IPv4 + IPv6.
+                log("[compat] IPv6 data listener ready")
+                return
+            }
+            val listener = try {
+                openIpv6OnlyDataListener()
+            } catch (e: Throwable) {
+                throw DtException("could not bind an IPv6 data listener: ${e.message ?: e.javaClass.simpleName}", e)
+            }
+            ipv6DataListener = listener
+            spawn("gt-data6-accept") { acceptLoop(listener, "data6") { socket -> serveData(socket) } }
+            log("[compat] IPv6 data listener ready")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun openIpv6OnlyDataListener(): ServerSocket {
+        val wildcard = InetSocketAddress(InetAddress.getByAddress(ByteArray(16)), config.dataPort)
+        try {
+            val channel = ServerSocketChannel.open(StandardProtocolFamily.INET6)
+            try {
+                channel.bind(wildcard, 1)
+                val server = channel.socket()
+                server.reuseAddress = true
+                return server
+            } catch (e: Throwable) {
+                runCatching { channel.close() }
+                throw e
+            }
+        } catch (e: Throwable) {
+            val server = ServerSocket()
+            server.reuseAddress = true
+            server.bind(wildcard, 1)
+            return server
+        }
+    }
+
+    /** Picks the data address + console-info layout; hardware 3 uses IPv6, with an IPv4 compat fallback. */
+    private fun powerDataAddress(socket: Socket, hardware: Int): Pair<ByteArray, Boolean> {
+        if (hardware != 3) return dataAddress to false
+        try {
+            val linkLocal = localLinkLocal(socket)
+            prepareIpv6DataListener()
+            log("[compat] hardware 3: extended console info and IPv6 data")
+            return linkLocal to true
+        } catch (failure: Exception) {
+            if (!ipv4Command(socket)) throw failure
+            log("[compat] hardware 3 without IPv6 (${failure.message}); IPv4 data and legacy console info")
+            return dataAddress to false
+        }
     }
 
     // --- Discovery responder ---
@@ -380,22 +512,17 @@ class UploadServer(
         return out.toByteArray() to sequence
     }
 
-    private fun consoleInfo(hardware: Int, productCode: Int, npEnv: ByteArray, versionA: Int, versionB: Int): ByteArray {
-        val body = ByteArray(72)
-        System.arraycopy(config.hostId.hexToBytes().copyOf(6), 0, body, 0, 6)
-        body[6] = 1
-        val writer = leReader(body)
-        writer.putInt(8, hardware)
-        writer.putInt(12, productCode)
-        writer.putShort(16, 1)
-        writer.putShort(18, 1)
-        System.arraycopy(npEnv, 0, body, 20, minOf(npEnv.size, 17))
-        writer.putInt(32, versionA)
-        writer.putInt(40, 1)
-        writer.putInt(44, versionB)
-        System.arraycopy(dataAddress, 0, body, 48, 16)
-        return body
-    }
+    private fun consoleInfo(
+        hardware: Int,
+        productCode: Int,
+        npEnv: ByteArray,
+        versionA: Int,
+        versionB: Int,
+        address: ByteArray = dataAddress,
+        extended: Boolean = false,
+    ): ByteArray = buildConsoleInfo(
+        config.hostId.hexToBytes().copyOf(6), hardware, productCode, npEnv, versionA, versionB, address, extended,
+    )
 
     private fun cachePairingPrefix(body: ByteArray) {
         val destination = config.pairingPrefixPath ?: return
@@ -447,7 +574,7 @@ class UploadServer(
             output.write(serverValue + ByteArray(48))
             output.flush()
             val clientValue = recvExact(input, 64).copyOf(16)
-            val keys = selectDeriver(socket).derive(clientValue, serverValue).swapped()
+            val keys = selectDeriver().derive(clientValue, serverValue).swapped()
             val records = RecordLayer(input, output)
             val completion = records.recv(keys.recvKey, keys.recvNoncePrefix, 0)
             log("[cmd] completion: ${completion.toHex()}")
@@ -472,7 +599,8 @@ class UploadServer(
                         val npEnv = body.copyOfRange(56, 73)
                         val versionA = reader.apply { position(76) }.int
                         val versionB = reader.apply { position(84) }.int
-                        responseBody = consoleInfo(hardware, productCode, npEnv, versionA, versionB)
+                        val (address, extended) = powerDataAddress(socket, hardware)
+                        responseBody = consoleInfo(hardware, productCode, npEnv, versionA, versionB, address, extended)
                         if (header.cmd == 0x91) {
                             cachePairingPrefix(body)
                             sendSequence = sendResponse(records, keys, sendSequence, header, 33, ByteArray(0))
@@ -518,7 +646,7 @@ class UploadServer(
             val serverValue = ByteArray(16).also(random::nextBytes)
             output.write(serverValue + ByteArray(48))
             output.flush()
-            val keys = selectDeriver(socket).derive(clientValue, serverValue).swapped()
+            val keys = selectDeriver().derive(clientValue, serverValue).swapped()
             val records = RecordLayer(input, output)
             val completion = records.recv(keys.recvKey, keys.recvNoncePrefix, 0)
             log("[data] completion: ${completion.toHex()}")
