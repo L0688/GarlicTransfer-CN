@@ -343,7 +343,7 @@ class UploadServer(
     private fun prepareIpv6DataListener() {
         synchronized(stateLock) {
             if (ipv6DataListener != null) return
-            if (dataListener?.localAddress is Inet6Address) {
+            if (dataListener?.inetAddress is Inet6Address) {
                 // Android (and dual-stack JDKs) bind wildcard listeners to :: and accept IPv4 + IPv6.
                 log("[compat] IPv6 data listener ready")
                 return
