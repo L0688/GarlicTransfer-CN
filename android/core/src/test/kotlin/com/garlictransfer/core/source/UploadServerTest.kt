@@ -174,7 +174,7 @@ class UploadServerTest {
     }
 
     @Test
-    fun `global IPv6 picks the lowest 2000::3 address and ignores the rest`() {
+    fun `global IPv6 picks the lowest 2000 slash 3 address and ignores the rest`() {
         fun addr(hex: String) = java.net.InetAddress.getByAddress(hex.hexToBytes())
         val mixed = listOf(
             addr("fe800000000000000000000000001234"),
