@@ -25,7 +25,7 @@ struct SupporterMembershipCard:View {
         case .oneTime:return "One-time supporter"
         case .singleUse:return "Single-use priority"
         case .dayPass:return "24-hour Priority Pass"
-        case .supporter:return "65-day Supporter"
+        case .supporter:return "Supporter"
         case .unknown:return "Supporter"
         }
     }
@@ -83,13 +83,13 @@ struct SupporterMembershipCard:View {
                 benefit("Priority queue",symbol:"bolt.fill")
                 benefit("Faster decryption & encryption",symbol:"timer")
                 if let allowance=membership.jobAllowance {
-                    benefit("\(allowance.limit) successful API jobs, including PPR. Failed jobs do not count toward your allowance.",symbol:"ticket.fill")
+                    benefit("\(allowance.limit) successful API jobs. PPR requests and failed jobs do not count toward your allowance.",symbol:"ticket.fill")
                 } else {
                     benefit("Service capacity and limits may vary.",symbol:"infinity")
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
             if membership.plan == .oneTime || membership.plan == .singleUse || membership.plan == .dayPass || membership.plan == .supporter || membership.automaticRenewal==false || isExpired {
-                Link(destination:URL(string:"https://garlicsaves.com/donate/priority")!) {
+                Link(destination:URL(string:"https://garlicsaves.com/plans/priority")!) {
                     Text(LocalizedStringKey(allowanceExhausted ? "Get Priority" : "Renew support")).garlicFont(.subheadline,weight:.semibold).frame(maxWidth:.infinity).frame(minHeight:32)
                 }.buttonStyle(.borderedProminent).tint(palette.button ?? accent).controlSize(.small).buttonBorderShape(.roundedRectangle(radius:10)).disabled(preview)
             }
@@ -130,11 +130,11 @@ struct SupporterMembershipCard:View {
         if membership.plan == .singleUse {
             if allowanceExhausted {return "Your single-use allowance is exhausted. Get Priority to continue submitting priority jobs."}
             if membership.jobAllowance?.runningLow == true {return "Only a few successful jobs remain. Renew priority before starting more work."}
-            if membership.jobAllowance != nil {return "Jobs count as successful API operations, including PPR, not individual saves."}
+            if membership.jobAllowance != nil {return "Jobs count as successful API operations, not individual saves. PPR requests do not count."}
             return "Check GarlicSaves for your remaining job allowance."
         }
         if membership.plan == .dayPass {return "This 24-hour pass does not renew. Get another pass when it expires."}
-        if membership.plan == .supporter {return "This 65-day Supporter plan does not renew. Renew manually to continue priority access."}
+        if membership.plan == .supporter {return "This Supporter plan does not renew. Renew manually to continue priority access."}
         if membership.plan == .oneTime{return "This plan does not renew automatically. Renew manually to continue priority access."}
         switch membership.automaticRenewal {
         case true?:return "Your plan renews automatically. Manage billing on GarlicSaves."

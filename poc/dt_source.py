@@ -8,7 +8,7 @@ import sqlite3
 import struct
 import sys
 import threading
-from contextlib import closing
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from poc.dt_layout import root_manifest, existing_payload, user_registry_file
 from poc.dt_download import ACCOUNT_REGISTRY
@@ -173,7 +173,11 @@ def discovery_server(port, ipv6=False):
     sock.bind(("::" if ipv6 else "0.0.0.0", port))
     print(f"[ddp] listening on UDP {port}", flush=True)
     while True:
-        data, address = sock.recvfrom(4096)
+        try:
+            data, address = sock.recvfrom(4096)
+        except ConnectionResetError:
+            # Windows can report a previous UDP reply's ICMP error here.
+            continue
         command = data.split(b" ", 1)[0]
         print(f"[ddp] {address[0]}: {command.decode(errors='replace')}", flush=True)
         if command not in (b"SRCH", b"LAUNCH4"):
@@ -208,7 +212,14 @@ def discovery_server(port, ipv6=False):
                 b"host-network:0\n"
                 b"host-address:" + DATA_ADDRESS.hex().encode() + b"\n"
             )
-        sock.sendto(response, address)
+        # A delayed reset can also surface on send. Retry once, then
+        # leave the listener available for the next discovery request.
+        for _ in range(2):
+            try:
+                sock.sendto(response, address)
+                break
+            except ConnectionResetError:
+                continue
 
 
 def console_info(hardware, product_code, np_env, version_a, version_b, data_address=None, extended=False):
@@ -404,6 +415,42 @@ def power_data_address(sock, hardware, prepare_ipv6):
     return address, True
 
 
+class GlobalRegistryRequested(Exception):
+    pass
+
+
+class UploadSession:
+    """A settings request on either channel ends the whole upload, including IPv6."""
+
+    def __init__(self):
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+        self.clients = set()
+
+    @contextmanager
+    def connection(self, client):
+        with self.lock:
+            if self.stopped.is_set():
+                raise GlobalRegistryRequested()
+            self.clients.add(client)
+        try:
+            yield
+        except GlobalRegistryRequested:
+            with self.lock:
+                if not self.stopped.is_set():
+                    self.stopped.set()
+                    for active in self.clients:
+                        with suppress(OSError):
+                            active.shutdown(socket.SHUT_RDWR)
+                    POWER_EVENT.set()
+                    print("[upload] Global registry requested. Upload stopped. "
+                          "Uncheck Copy Console Settings on the PS5 and start a new transfer.", flush=True)
+            raise
+        finally:
+            with self.lock:
+                self.clients.discard(client)
+
+
 def serve_command(sock, oracle_host, oracle_port, prepare_ipv6=None):
     server_value = os.urandom(16)
     sock.sendall(server_value + bytes(48))
@@ -420,6 +467,8 @@ def serve_command(sock, oracle_host, oracle_port, prepare_ipv6=None):
         header = recv_record(sock, recv_key, recv_nonce, recv_sequence)
         recv_sequence += 1
         cmd, sub, version, flags, size = struct.unpack("<BBHIQ", header)
+        if cmd == 0xB4:
+            raise GlobalRegistryRequested()
         COMMAND_STATE["sub"] = sub
         print(f"[cmd] {cmd:#x} sub={sub} version={version:#x} body={size}", flush=True)
         body = b""
@@ -463,7 +512,7 @@ def serve_command(sock, oracle_host, oracle_port, prepare_ipv6=None):
         elif cmd == 0x94:
             response_body = b""
             result = 0
-        elif cmd in (0xB0, 0xB1, 0xB3, 0xB4):
+        elif cmd in (0xB0, 0xB1, 0xB3):
             response_body = b""
             result = 0
         else:
@@ -489,14 +538,20 @@ def serve_command(sock, oracle_host, oracle_port, prepare_ipv6=None):
     COMMAND_STATE["active"] = False
 
 
-def data_server(listener, oracle_host, oracle_port):
-    while True:
+def data_server(listener, oracle_host, oracle_port, session=None):
+    session = session or UploadSession()
+    while not session.stopped.is_set():
         client, address = listener.accept()
         print(f"[data] connection from {address}", flush=True)
         with client:
             try:
-                serve_data(client, oracle_host, oracle_port)
+                with session.connection(client):
+                    serve_data(client, oracle_host, oracle_port)
+            except GlobalRegistryRequested:
+                return
             except Exception as exc:
+                if session.stopped.is_set():
+                    return
                 print(f"[data] connection ended: {type(exc).__name__}: {exc}", flush=True)
         print("[data] connection closed", flush=True)
 
@@ -521,6 +576,8 @@ def serve_data(client, oracle_host, oracle_port):
             break
         sequence += 1
         cmd, sub, version, flags, size = struct.unpack("<BBHIQ", header)
+        if cmd == 0xB4:
+            raise GlobalRegistryRequested()
         print(f"[data] cmd={cmd:#x} sub={sub} version={version:#x} body={size}", flush=True)
         if cmd == 0x92:
             response = struct.pack("<BBHIQ", cmd, sub, version, 0, size)
@@ -568,19 +625,6 @@ def serve_data(client, oracle_host, oracle_port):
                 send_record(client, send_key, send_nonce, send_sequence, body[offset:offset + 0x200000])
                 send_sequence += 1
             break
-        elif cmd == 0xB4:
-            key = struct.unpack_from("<I", body)[0]
-            value_size = struct.unpack_from("<Q", body, 8)[0]
-            value = struct.pack("<I", 1) if key == 0x02020000 else bytes(value_size)
-            print(f"[data] GRP5 key={key:#x} size={value_size}", flush=True)
-            response = struct.pack("<BBHIQ", cmd, sub, version, 0, 0)
-            send_record(client, send_key, send_nonce, send_sequence, response)
-            send_sequence += 1
-            descriptor = struct.pack("<I", 0x35505247) + body[:4] + struct.pack("<Q", body[4]) + body[8:16]
-            send_record(client, send_key, send_nonce, send_sequence, descriptor)
-            send_sequence += 1
-            send_record(client, send_key, send_nonce, send_sequence, value)
-            send_sequence += 1
         elif cmd == 0xB5:
             value = user_registry_value(body, sub)
             response = struct.pack("<BBHIQ", cmd, sub, version, 0, 0)
@@ -603,7 +647,7 @@ def serve_data(client, oracle_host, oracle_port):
             break
 
 
-def open_data_listener(family, bind_address, args):
+def open_data_listener(family, bind_address, args, session):
     listener = socket.socket(family, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -614,7 +658,7 @@ def open_data_listener(family, bind_address, args):
         listener.close()
         raise
     listener.listen(1)
-    threading.Thread(target=data_server, args=(listener, args.oracle_host, args.oracle_port), daemon=True).start()
+    threading.Thread(target=data_server, args=(listener, args.oracle_host, args.oracle_port, session), daemon=True).start()
     return listener
 
 
@@ -659,13 +703,14 @@ def main():
     sys.stderr = sys.stdout
     threading.Thread(target=interactive_console, daemon=True).start()
 
-    data_listener = open_data_listener(family, bind_address, args)
+    session = UploadSession()
+    data_listener = open_data_listener(family, bind_address, args, session)
     ipv6_listener = data_listener if args.ipv6 else None
 
     def prepare_ipv6():
         nonlocal ipv6_listener
         if ipv6_listener is None:
-            ipv6_listener = open_data_listener(socket.AF_INET6, "::", args)
+            ipv6_listener = open_data_listener(socket.AF_INET6, "::", args, session)
             print("[compat] IPv6 data listener ready", flush=True)
 
     listener = socket.socket(family, socket.SOCK_STREAM)
@@ -674,16 +719,30 @@ def main():
     listener.listen(1)
     threading.Thread(target=discovery_server, args=(args.discovery_port, args.ipv6), daemon=True).start()
     print(f"[tcp] source listening on {args.port}; select {HOST_NAME.decode()} on the PS5", flush=True)
-    while True:
-        client, address = listener.accept()
+    listener.settimeout(0.5)
+    while not session.stopped.is_set():
+        try:
+            client, address = listener.accept()
+        except socket.timeout:
+            continue
         print(f"[tcp] connection from {address}", flush=True)
         with client:
             client.settimeout(None)
             try:
-                serve_command(client, args.oracle_host, args.oracle_port, prepare_ipv6)
+                with session.connection(client):
+                    serve_command(client, args.oracle_host, args.oracle_port, prepare_ipv6)
+            except GlobalRegistryRequested:
+                break
             except (EOFError, OSError, ValueError) as exc:
+                if session.stopped.is_set():
+                    break
                 print(f"[cmd] session ended: {exc}", flush=True)
         print(f"[tcp] waiting for the next command connection on {args.port}", flush=True)
+    listener.close()
+    data_listener.close()
+    if ipv6_listener is not None:
+        ipv6_listener.close()
+    raise SystemExit(1)
 
 
 if __name__ == "__main__":
