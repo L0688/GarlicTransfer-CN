@@ -1,5 +1,7 @@
 package com.garlictransfer.android.upload
 
+import android.content.Context
+import com.garlictransfer.android.R
 import com.garlictransfer.android.root.PortMode
 import com.garlictransfer.core.TransferEvent
 import com.garlictransfer.core.TransferListener
@@ -97,9 +99,9 @@ object UploadController {
         _log.update { (it + line).takeLast(MAX_LOG_LINES) }
     }
 
-    fun signalPower() {
+    fun signalPower(context: Context) {
         server?.signalPower()
-        appendLog("[电源] 已发送电源信号，正在等待主机")
+        appendLog(context.getString(R.string.upload_log_power_sent))
         if (_state.value is UploadState.PowerRequired) _state.value = UploadState.Hosting
     }
 
@@ -113,15 +115,15 @@ object UploadController {
         current?.let { runCatching { it.stop() } }
     }
 
-    fun listener(): TransferListener = TransferListener { event ->
+    fun listener(context: Context): TransferListener = TransferListener { event ->
         when (event) {
-            is TransferEvent.Log -> handleLog(event.message)
+            is TransferEvent.Log -> handleLog(context, event.message)
             is TransferEvent.Status -> {
                 appendLog(event.message)
                 if (event.step == "upload") _state.value = UploadState.Hosting
             }
             is TransferEvent.PowerRequired -> {
-                appendLog("[电源] ${event.message}")
+                appendLog(context.getString(R.string.upload_log_power, event.message))
                 _state.value = UploadState.PowerRequired
             }
             is TransferEvent.Done -> {
@@ -129,14 +131,15 @@ object UploadController {
                 _state.value = UploadState.Done(event.message)
             }
             is TransferEvent.Error -> {
-                appendLog("错误：${event.message}")
+                appendLog(context.getString(R.string.log_error, event.message))
                 _state.value = UploadState.Error(event.message)
             }
-            else -> appendLog(event.toString())
+            is TransferEvent.Entries, is TransferEvent.Ready, is TransferEvent.Downloaded, is TransferEvent.Progress ->
+                appendLog(event.toString())
         }
     }
 
-    private fun handleLog(message: String) {
+    private fun handleLog(context: Context, message: String) {
         appendLog(message)
         val line = message.lowercase()
         if (line.contains("connection from") && _state.value.let { it is UploadState.Hosting || it is UploadState.PowerRequired }) {
@@ -152,14 +155,14 @@ object UploadController {
         }
         if (rebootRequested && line.contains("response complete cmd=0x93")) {
             rebootAuthenticated = true
-            appendLog("重启认证已确认，正在结束传输。")
+            appendLog(context.getString(R.string.upload_reboot_acknowledged))
         }
         if (transferFinished && !rebootRequested && line.contains("response complete cmd=0x94")) {
-            _state.value = UploadState.Done("存档上传完成，客户端可重启以完成。")
+            _state.value = UploadState.Done(context.getString(R.string.upload_done_client_reboot))
         }
         // The PS5 may close the data channel last (desktop: electron/main.cjs).
         if (rebootAuthenticated && (line.contains("[cmd] session ended:") || line.contains("[data] session ended:"))) {
-            _state.value = UploadState.Done("存档上传及重启认证已完成。")
+            _state.value = UploadState.Done(context.getString(R.string.upload_done_reboot_complete))
         }
     }
 }

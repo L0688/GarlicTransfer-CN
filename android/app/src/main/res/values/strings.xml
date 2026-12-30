@@ -160,4 +160,86 @@
     <string name="ports_busy">A transfer or a pairing already uses the PS5 ports. Wait for it to end, or stop it first.</string>
     <string name="upload_state_done">Upload finished</string>
     <string name="upload_state_error">Upload failed</string>
+
+    <string name="discover_failed">Search failed</string>
+    <string name="console_downloaded_entries">Downloaded %1$d save(s)</string>
+    <string name="console_progress_remaining">~%1$s remaining</string>
+    <string name="console_progress_estimating">Estimating time…</string>
+    <string name="console_progress_saved">Saved</string>
+    <string name="console_progress_duration_s">%1$d s</string>
+    <string name="console_progress_duration_ms">%1$d min %2$d s</string>
+    <string name="console_progress_duration_hm">%1$d h %2$d min</string>
+    <string name="log_error">Error: %1$s</string>
+    <string name="pair_log">[Pairing] %1$s</string>
+
+    <string name="session_waking">Waking %1$s for Data Transfer</string>
+    <string name="session_encrypted_channel">Encrypted channel: %1$s</string>
+    <string name="session_protocol_version">Protocol version: 0x%1$s; body firmware: 0x%2$s</string>
+    <string name="session_first_browse_account">The first browse of this console needs the owner\'s PSN account ID: the legacy captured identity belongs to %1$s, not %2$s. Enter the decimal account ID, or pair with this PS5 first.</string>
+    <string name="session_hardware_id">Power request hardware ID: %1$s</string>
+    <string name="session_approving_transfer">Approving Data Transfer on the console</string>
+    <string name="session_power_request_closed">The PS5 closed the data transfer channel during the power request (%1$s). Check that the PS5 user and its account ID are correct, then try again.</string>
+    <string name="session_power_button_press">Briefly press the console power button until it beeps</string>
+    <string name="session_waiting_power_button">Waiting for the console power button</string>
+    <string name="session_power_button_timeout">The PS5 did not answer after the power button was pressed. Briefly press the power button once (one beep), keep the phone and PS5 on the same Wi-Fi, then browse again.</string>
+    <string name="session_downloading_metadata">Downloading save metadata</string>
+    <string name="session_ready">Select saves to download on the open Data Transfer session</string>
+    <string name="session_not_open">The download session is not open. Browse the console again first.</string>
+    <string name="session_select_one">Select at least one save to download</string>
+    <string name="session_downloading_save">Downloading save %1$s (%2$d/%3$d)</string>
+    <string name="session_saved_entry">Saved entry %1$d</string>
+    <string name="session_more_or_close">Select more saves or close the download session</string>
+    <string name="session_sending_disconnect">Sending DisconnectPS5. The console will reboot.</string>
+    <string name="session_disconnect_failed">DisconnectPS5 failed, result 0x%1$s</string>
+    <string name="session_disconnect_sent">Disconnect sent. The console is rebooting.</string>
+    <string name="session_ipv6_refused">IPv6 data channel refused; using IPv4.</string>
+    <string name="session_data_port_retry">The data port is not open yet; retrying.</string>
+    <string name="session_account_decimal">Account ID must be a decimal number</string>
+    <string name="session_identity_account">Power request identity: PSN account ID</string>
+    <string name="session_no_pairing_prefix">No saved pairing prefix for this console</string>
+    <string name="session_identity_pairing">Power request identity: paired console</string>
+    <string name="session_identity_metadata">Power request identity: existing metadata</string>
+    <string name="session_no_single_owner">metadata.db has no single online user to identify</string>
+    <string name="session_pair_listening">[Pairing] Pairing listener started; select “GarlicTransfer Pairing” on the PS5</string>
+    <string name="session_pair_ports_open">[Pairing] Opened ports 1004–1006 with root until pairing ends</string>
+    <string name="session_pair_saved">[Pairing] Saved pairing for this PS5; go back to its home screen, then browse saves</string>
+    <string name="session_pair_cancelled">[Pairing] Cancelled</string>
+
+    <string name="root_ports_open">[root] Opened ports 1004-1006 (ip_unprivileged_port_start = 1004)</string>
+    <string name="root_floor_missing_redirect">[root] ip_unprivileged_port_start is missing on this kernel (before Linux 4.11): redirecting the ports with iptables</string>
+    <string name="root_floor_still_redirect">[root] ip_unprivileged_port_start is still %1$d: redirecting the ports with iptables</string>
+    <string name="root_redirect_started">[root] iptables: TCP 1004/1005 and UDP 1006 will be forwarded to %1$d-%2$d until the transfer ends</string>
+    <string name="root_redirect_failed">[root] iptables could not redirect the ports: %1$s</string>
+    <string name="root_iptables_empty">iptables returned no rules</string>
+    <string name="root_diag">[root] su %1$s; manager: %2$s; shell: %3$s</string>
+    <string name="root_diag_su_found">found</string>
+    <string name="root_diag_su_hidden">not visible to this app</string>
+    <string name="root_diag_manager_none">none found</string>
+    <string name="root_diag_shell_root">root</string>
+    <string name="root_diag_shell_not_root">not root</string>
+    <string name="root_diag_shell_not_opened">not opened yet</string>
+
+    <string name="auth_server_url_required">Fill in the GarlicSaves server URL first (https://…).</string>
+    <string name="auth_invalid_response">GarlicSaves returned an invalid response (%1$d)</string>
+    <string name="auth_cannot_start">Could not start authorization</string>
+    <string name="auth_request_incomplete">GarlicSaves returned an incomplete authorization request</string>
+    <string name="auth_link_unsafe">GarlicSaves returned an unsafe authorization link</string>
+    <string name="auth_failed">Authorization failed</string>
+    <string name="auth_credentials_incomplete">GarlicSaves returned incomplete installation credentials</string>
+    <string name="auth_code_expired">The code has expired. Try again.</string>
+    <string name="library_import_read_failed">Could not read the selected file</string>
+    <string name="library_import_failed">Import failed</string>
+    <string name="library_export_create_failed">The chosen folder refused the exported file</string>
+    <string name="library_export_write_failed">Could not write to the chosen folder</string>
+    <string name="library_export_failed">Export failed</string>
+
+    <string name="upload_no_metadata">This profile has no metadata.db yet. Browse the console first.</string>
+    <string name="upload_no_saves_selected">Select at least one downloaded save to upload</string>
+    <string name="upload_metadata_ready">Upload metadata ready: %1$d entries, user %2$s</string>
+    <string name="upload_server_failed">The upload server failed to start</string>
+    <string name="upload_log_power">[Power] %1$s</string>
+    <string name="upload_log_power_sent">[Power] Power signal sent; waiting for the console</string>
+    <string name="upload_reboot_acknowledged">Reboot acknowledged; ending the transfer.</string>
+    <string name="upload_done_client_reboot">Save upload complete; the client can reboot to finish.</string>
+    <string name="upload_done_reboot_complete">Save upload and reboot acknowledgement complete.</string>
 </resources>

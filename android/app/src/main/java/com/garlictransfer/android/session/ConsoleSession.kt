@@ -1,5 +1,7 @@
 package com.garlictransfer.android.session
 
+import android.content.Context
+import com.garlictransfer.android.R
 import com.garlictransfer.android.settings.AppSettings
 import com.garlictransfer.core.ConsoleUser
 import com.garlictransfer.core.DiscoveredConsole
@@ -36,6 +38,7 @@ enum class IdentityChoice { AccountId, PairingPrefix, MetadataOwner }
  * block; call them from Dispatchers.IO. Events stream to [listener].
  */
 class ConsoleSession(
+    private val context: Context,
     private val console: DiscoveredConsole,
     private val settings: AppSettings,
     private val profileDir: File,
@@ -64,7 +67,7 @@ class ConsoleSession(
 
     fun browse(choice: IdentityChoice, accountId: String, prefixFile: File?) {
         close()
-        emit(TransferEvent.Status("launch", "正在唤醒 ${console.name} 以进行数据传输"))
+        emit(TransferEvent.Status("launch", context.getString(R.string.session_waking, console.name)))
         detail(
             "[settings] keys: " +
                 (if (settings.useRemoteOracle) "GarlicSaves (${settings.serverUrl}, key ${if (settings.workerKey.isBlank()) "missing" else "set"})"
@@ -92,22 +95,24 @@ class ConsoleSession(
         if (advertised != null && advertised != COMMAND_PORT.toString()) {
             detail("[ddp] the PS5 advertised host-request-port $advertised; using $COMMAND_PORT like the PC app")
         }
-        log("加密通道：$host")
-        log("协议版本：0x${protocol.toString(16)}；body 固件：0x${firmware.toString(16)}")
+        log(context.getString(R.string.session_encrypted_channel, host))
+        log(context.getString(R.string.session_protocol_version, protocol.toString(16), firmware.toString(16)))
 
         val prefix = resolvePrefix(choice, accountId, prefixFile)
         if (prefix == null && !hostId.equals(Power.LEGACY_BODY_HOST_ID, ignoreCase = true)) {
             throw DtException(
-                "这台主机首次浏览需要机主用户的 PSN 账号 ID：旧版" +
-                    "捕获的身份属于 ${Power.LEGACY_BODY_HOST_ID}，而不是 $hostId。" +
-                    "请输入十进制账号 ID，或先配对此 PS5。",
+                context.getString(
+                    R.string.session_first_browse_account,
+                    Power.LEGACY_BODY_HOST_ID,
+                    hostId,
+                ),
             )
         }
         val hardware = Power.hardwareId(hostId, settings.hardware)
-        log("电源请求硬件 ID：$hardware")
+        log(context.getString(R.string.session_hardware_id, hardware))
         val body = Power.buildPowerRequestBody(firmware, hardware, hostId, prefix)
 
-        emit(TransferEvent.Status("power", "正在主机上确认数据传输"))
+        emit(TransferEvent.Status("power", context.getString(R.string.session_approving_transfer)))
         try {
             val commandChannel = openCommandChannel(host, protocol)
             command = commandChannel
@@ -117,33 +122,31 @@ class ConsoleSession(
                 commandChannel.response(0x91, sub).result
             } catch (failure: java.io.IOException) {
                 throw DtException(
-                    "PS5 在电源请求期间关闭了数据传输通道" +
-                        "（${failure.message ?: failure.javaClass.simpleName}）。请确认 PS5 用户及其" +
-                        "账号 ID 正确，然后重试。",
+                    context.getString(
+                        R.string.session_power_request_closed,
+                        failure.message ?: failure.javaClass.simpleName,
+                    ),
                     failure,
                 )
             }
             detail("[cmd] power request result: 0x${result.toString(16)}")
             if (result == 33L) {
-                emit(TransferEvent.PowerRequired("短按主机电源键，直到听到提示音"))
-                emit(TransferEvent.Status("power", "正在等待按下主机电源键"))
+                emit(TransferEvent.PowerRequired(context.getString(R.string.session_power_button_press)))
+                emit(TransferEvent.Status("power", context.getString(R.string.session_waiting_power_button)))
                 result = try {
                     commandChannel.response(0x91, sub).result
                 } catch (timeout: SocketTimeoutException) {
-                    throw DtException(
-                        "按下电源键后 PS5 未响应。请短按一次电源键" +
-                            "（听到一声提示音），保持手机与 PS5 在同一 Wi-Fi，然后重新浏览。",
-                    )
+                    throw DtException(context.getString(R.string.session_power_button_timeout))
                 }
             }
             if (result != 0L) throw DtException(powerResultHint(result, hostId))
 
-            emit(TransferEvent.Status("metadata", "正在下载存档元数据"))
+            emit(TransferEvent.Status("metadata", context.getString(R.string.session_downloading_metadata)))
             val dataChannel = openDataChannel(host, protocol)
             data = dataChannel
             Downloads.downloadMetadata(dataChannel, profileDir) { status -> log(status) }
             refreshInventory()
-            emit(TransferEvent.Ready("会话已打开，请选择要下载的存档"))
+            emit(TransferEvent.Ready(context.getString(R.string.session_ready)))
         } catch (failure: Exception) {
             close()
             throw failure
@@ -151,24 +154,35 @@ class ConsoleSession(
     }
 
     fun downloadEntries(entryIds: List<Long>) {
-        val channel = data ?: throw DtException("数据传输会话尚未打开")
-        if (entryIds.isEmpty()) throw DtException("请至少选择一个要下载的存档")
+        val channel = data ?: throw DtException(context.getString(R.string.session_not_open))
+        if (entryIds.isEmpty()) throw DtException(context.getString(R.string.session_select_one))
         entryIds.forEachIndexed { index, id ->
             val entry = entries.firstOrNull { it.id == id }
-            emit(TransferEvent.Status("download", "正在下载 ${entry?.title ?: id}（${index + 1}/${entryIds.size}）"))
-            Downloads.downloadEntry(channel, id, profileDir, packageOnly = entry?.kind == EntryKind.APP)
-            log("已保存条目 $id")
+            emit(
+                TransferEvent.Status(
+                    "download",
+                    context.getString(R.string.session_downloading_save, entry?.title ?: id.toString(), index + 1, entryIds.size),
+                ),
+            )
+            Downloads.downloadEntry(
+                channel,
+                id,
+                profileDir,
+                packageOnly = entry?.kind == EntryKind.APP,
+                onProgress = { emit(TransferEvent.Progress(it)) },
+            )
+            log(context.getString(R.string.session_saved_entry, id))
         }
         emit(TransferEvent.Downloaded(entryIds))
         refreshInventory()
-        emit(TransferEvent.Ready("可继续选择更多存档，或结束会话"))
+        emit(TransferEvent.Ready(context.getString(R.string.session_more_or_close)))
     }
 
     fun finishAndReboot() {
         val commandChannel = command
         try {
             if (commandChannel?.isConnected == true) {
-                log("正在发送 DisconnectPS5；主机将重启")
+                log(context.getString(R.string.session_sending_disconnect))
                 val sub = commandChannel.request(0x94, ByteArray(8))
                 val result = try {
                     commandChannel.response(0x94, sub).result
@@ -177,9 +191,9 @@ class ConsoleSession(
                 } catch (reset: SocketException) {
                     0L
                 }
-                if (result != 0L) throw DtException("DisconnectPS5 失败，结果 0x${result.toString(16)}")
+                if (result != 0L) throw DtException(context.getString(R.string.session_disconnect_failed, result.toString(16)))
             }
-            emit(TransferEvent.Done("已发送断开请求，主机正在重启。"))
+            emit(TransferEvent.Done(context.getString(R.string.session_disconnect_sent)))
         } finally {
             close()
         }
@@ -239,7 +253,7 @@ class ConsoleSession(
                 val channel = channel(candidate, DATA_PORT, protocol)
                 try {
                     channel.connect()
-                    if (candidate != host) log("IPv6 数据通道被拒绝；改用 IPv4。")
+                    if (candidate != host) log(context.getString(R.string.session_ipv6_refused))
                     return channel
                 } catch (failure: ChannelException) {
                     if (!DtChannel.beforeKeys(failure)) throw failure
@@ -247,7 +261,7 @@ class ConsoleSession(
                 }
             }
             if (System.currentTimeMillis() >= deadline) throw lastFailure!!
-            log("数据端口尚未开放，正在重试。")
+            log(context.getString(R.string.session_data_port_retry))
             detail("[data] ${lastFailure?.message}")
             Thread.sleep(2000)
         }
@@ -260,21 +274,21 @@ class ConsoleSession(
         when (choice) {
             IdentityChoice.AccountId -> {
                 val trimmed = accountId.trim()
-                require(trimmed.matches(Regex("[0-9]+"))) { "账号 ID 必须为十进制数字" }
-                log("电源请求身份：PSN 账号 ID")
+                require(trimmed.matches(Regex("[0-9]+"))) { context.getString(R.string.session_account_decimal) }
+                log(context.getString(R.string.session_identity_account))
                 Power.accountHashPrefix(trimmed)
             }
             IdentityChoice.PairingPrefix -> {
-                val file = prefixFile ?: throw DtException("此主机未保存配对前缀")
-                log("电源请求身份：已配对主机")
+                val file = prefixFile ?: throw DtException(context.getString(R.string.session_no_pairing_prefix))
+                log(context.getString(R.string.session_identity_pairing))
                 Power.loadPrefixFile(file)
             }
             IdentityChoice.MetadataOwner -> {
-                log("电源请求身份：已有元数据")
+                log(context.getString(R.string.session_identity_metadata))
                 val db = dbFactory.open(File(profileDir, "metadata.db"))
                 try {
                     Power.prefixFromMetadata(db)
-                        ?: throw DtException("metadata.db 中没有可用于识别的唯一在线用户")
+                        ?: throw DtException(context.getString(R.string.session_no_single_owner))
                 } finally {
                     runCatching { db.close() }
                 }

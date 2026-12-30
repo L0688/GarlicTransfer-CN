@@ -1,6 +1,7 @@
 package com.garlictransfer.core.channel
 
 import com.garlictransfer.core.DtException
+import com.garlictransfer.core.FileProgress
 import com.garlictransfer.core.crypto.BODY_CHUNK_SIZE
 import com.garlictransfer.core.crypto.CommandHeader
 import com.garlictransfer.core.crypto.RecordLayer
@@ -299,6 +300,37 @@ class ChannelDownloadTest {
             assertEquals(sha256(pkgPayload), files[0].jsonObject.getValue("sha256").jsonPrimitive.content)
         }
         console.join()
+    }
+
+    @Test
+    fun `downloadEntry reports progress for kept files only`(@TempDir tempDir: File) {
+        val entryId = 296L
+        val pkgPath = "/user/app/PPSA05688/app.pkg"
+        val binPath = "/user/app/PPSA05688/app.bin"
+        val pkgPayload = "pkg-data".toByteArray()
+        val binPayload = "json".toByteArray()
+        val console = FakeConsole {
+            val transfer = recvCommand()
+            sendResponse(0xB2, transfer.sub, 0)
+            sendRecord(Gfp5.build(entryId, pkgPayload.size.toLong(), pkgPath))
+            sendRecord(pkgPayload)
+            sendRecord(Gfp5.build(entryId, binPayload.size.toLong(), binPath))
+            sendRecord(binPayload)
+            sendRecord(Gfp5.finalHeader(entryId))
+        }.start()
+        val reports = mutableListOf<FileProgress>()
+        connectChannel(console.port).use { channel ->
+            Downloads.downloadEntry(channel, entryId, tempDir, packageOnly = true, onProgress = { reports.add(it) })
+        }
+        console.join()
+        assertTrue(reports.isNotEmpty())
+        assertTrue(reports.all { it.entryId == entryId && it.path == pkgPath && it.total == pkgPayload.size.toLong() })
+        assertEquals(0L, reports.first().received)
+        assertFalse(reports.first().complete)
+        val last = reports.last()
+        assertEquals(pkgPayload.size.toLong(), last.received)
+        assertTrue(last.complete)
+        assertEquals(0L, last.etaSeconds)
     }
 
     @Test

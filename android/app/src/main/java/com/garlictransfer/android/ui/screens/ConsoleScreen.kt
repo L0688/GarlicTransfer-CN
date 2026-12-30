@@ -72,6 +72,7 @@ import com.garlictransfer.android.ui.components.SectionCard
 import com.garlictransfer.android.ui.components.formatBytes
 import com.garlictransfer.core.ConsoleUser
 import com.garlictransfer.core.DiscoveredConsole
+import com.garlictransfer.core.FileProgress
 import com.garlictransfer.core.PairingOptions
 import com.garlictransfer.core.SaveEntry
 import com.garlictransfer.core.TransferEvent
@@ -89,6 +90,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /** One session log line; [detail] lines are technical (English) and hidden unless asked for. */
 data class LogLine(val text: String, val detail: Boolean = false)
@@ -108,6 +110,7 @@ data class ConsoleUiState(
     val log: List<LogLine> = emptyList(),
     val showDetails: Boolean = false,
     val pairingActive: Boolean = false,
+    val progress: FileProgress? = null,
     val error: String? = null,
 ) {
     val busy: Boolean
@@ -142,19 +145,20 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
             is TransferEvent.Entries -> update { it.copy(entries = event.entries, users = event.users, phase = ConsolePhase.Browsing) }
             is TransferEvent.Ready -> {
                 appendLog(event.message)
-                update { it.copy(phase = ConsolePhase.Browsing) }
+                update { it.copy(phase = ConsolePhase.Browsing, progress = null) }
             }
             is TransferEvent.Downloaded -> {
-                appendLog("已下载 ${event.entryIds.size} 个条目")
-                update { it.copy(selected = it.selected - event.entryIds.toSet()) }
+                appendLog(str(R.string.console_downloaded_entries, event.entryIds.size))
+                update { it.copy(selected = it.selected - event.entryIds.toSet(), progress = null) }
             }
+            is TransferEvent.Progress -> update { it.copy(progress = event.progress) }
             is TransferEvent.Done -> {
                 appendLog(event.message)
-                update { it.copy(phase = ConsolePhase.Done) }
+                update { it.copy(phase = ConsolePhase.Done, progress = null) }
             }
             is TransferEvent.Error -> {
-                appendLog("错误：${event.message}")
-                update { it.copy(phase = ConsolePhase.Failed, error = event.message) }
+                appendLog(str(R.string.log_error, event.message))
+                update { it.copy(phase = ConsolePhase.Failed, error = event.message, progress = null) }
             }
         }
     }
@@ -241,9 +245,9 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         val prefix = Profiles.pairingPrefix(getApplication(), console.hostId, console.firmware)
         // A failed or finished session still holds its sockets: close it first.
         session?.close()
-        val activeSession = ConsoleSession(console, settings, profileDir, AndroidSqlDbFactory, listener)
+        val activeSession = ConsoleSession(getApplication(), console, settings, profileDir, AndroidSqlDbFactory, listener)
         session = activeSession
-        update { it.copy(phase = ConsolePhase.Connecting, error = null, entries = emptyList(), selected = emptySet()) }
+        update { it.copy(phase = ConsolePhase.Connecting, error = null, entries = emptyList(), selected = emptySet(), progress = null) }
         TransferKeepAlive.start(getApplication(), getApplication<Application>().getString(R.string.keepalive_browse))
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -251,7 +255,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                 update { it.copy(hasMetadata = true) }
             } catch (failure: Exception) {
                 val message = failure.message ?: failure.javaClass.simpleName
-                appendLog("错误：$message")
+                appendLog(str(R.string.log_error, message))
                 appendFailureDetails(failure)
                 update { it.copy(phase = ConsolePhase.Failed, error = message) }
             }
@@ -265,14 +269,14 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         val activeSession = session ?: return
         val ids = ui.selected.sorted()
         if (ids.isEmpty()) return
-        update { it.copy(phase = ConsolePhase.Downloading, error = null) }
+        update { it.copy(phase = ConsolePhase.Downloading, error = null, progress = null) }
         TransferKeepAlive.start(getApplication(), getApplication<Application>().getString(R.string.keepalive_download))
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 activeSession.downloadEntries(ids)
             } catch (failure: Exception) {
                 val message = failure.message ?: failure.javaClass.simpleName
-                appendLog("错误：$message")
+                appendLog(str(R.string.log_error, message))
                 appendFailureDetails(failure)
                 update { it.copy(phase = ConsolePhase.Failed, error = message) }
             }
@@ -284,14 +288,14 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
 
     fun finishAndReboot() {
         val activeSession = session ?: return
-        update { it.copy(phase = ConsolePhase.Finishing, error = null) }
+        update { it.copy(phase = ConsolePhase.Finishing, error = null, progress = null) }
         TransferKeepAlive.start(getApplication(), getApplication<Application>().getString(R.string.keepalive_finish))
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 activeSession.finishAndReboot()
             } catch (failure: Exception) {
                 val message = failure.message ?: failure.javaClass.simpleName
-                appendLog("错误：$message")
+                appendLog(str(R.string.log_error, message))
                 appendFailureDetails(failure)
                 update { it.copy(phase = ConsolePhase.Failed, error = message) }
             }
@@ -307,8 +311,8 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         val settings = AppSettings.load(getApplication())
         // Volunteer workers need the GarlicSaves key: say so before listening.
         if (settings.useRemoteOracle && settings.workerKey.isBlank()) {
-            val message = getApplication<Application>().getString(R.string.garlic_key_missing)
-            appendLog("[配对] $message")
+            val message = str(R.string.garlic_key_missing)
+            appendLog(str(R.string.pair_log, message))
             update { it.copy(error = message) }
             return
         }
@@ -333,7 +337,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         update { it.copy(pairingActive = true, error = null) }
         // The wait can last 30 minutes: the phone must not cut it when its screen turns off.
         TransferKeepAlive.start(getApplication(), getApplication<Application>().getString(R.string.keepalive_browse))
-        appendLog("[配对] 配对监听已启动；请在 PS5 上选择“GarlicTransfer Pairing”")
+        appendLog(str(R.string.session_pair_listening))
         pairingJob = pairingScope.launch {
             var portMode: PortMode? = null
             var options = baseOptions
@@ -357,7 +361,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                             replyPort = RootHelper.REDIRECT_REPLY_PORT,
                         )
                     }
-                    appendLog("[配对] 已通过 root 开放 1004–1006 端口，直到配对结束")
+                    appendLog(str(R.string.session_pair_ports_open))
                 }
                 val deriver = if (settings.useRemoteOracle && settings.serverUrl.isNotBlank()) {
                     HtosDeriver(settings.serverUrl, settings.workerKey, onLog = { appendLog(it) }, sleeper = stop::sleep)
@@ -365,14 +369,14 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                     OracleDeriver(settings.oracleHost, settings.oraclePort)
                 }
                 Pairing.pair(options, deriver, listener, stop)
-                appendLog("[配对] 已为这台 PS5 保存配对信息；请返回其主屏幕，然后浏览存档")
+                appendLog(str(R.string.session_pair_saved))
                 update { it.copy(hasPairing = true) }
             } catch (stopped: Pairing.Stopped) {
-                appendLog("[配对] 已取消")
+                appendLog(str(R.string.session_pair_cancelled))
             } catch (failure: Exception) {
                 val message = failure.message
-                // Pairing already wrote its own "错误：…" line: no second copy.
-                if (!message.isNullOrEmpty() && ui.log.lastOrNull { !it.detail }?.text?.startsWith("错误：") != true) appendLog("[配对] $message")
+                // Pairing already wrote its own "Error: …" line: no second copy.
+                if (!message.isNullOrEmpty() && ui.log.lastOrNull { !it.detail }?.text?.startsWith(str(R.string.log_error, "")) != true) appendLog(str(R.string.pair_log, message))
                 appendFailureDetails(failure)
                 if (!message.isNullOrEmpty()) update { it.copy(error = message) }
             } finally {
@@ -402,6 +406,9 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         val pairingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
+    private fun str(id: Int, vararg args: Any): String =
+        getApplication<Application>().getString(id, *args)
+
     private fun appendLog(line: String, detail: Boolean = false) {
         update { it.copy(log = (it.log + LogLine(line, detail)).takeLast(600)) }
     }
@@ -417,6 +424,7 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
 fun ConsoleScreen(console: DiscoveredConsole, vm: ConsoleViewModel = viewModel()) {
     LaunchedEffect(console.hostId) { vm.attach(console) }
     val ui = vm.ui
+    val progress = ui.progress
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -455,7 +463,9 @@ fun ConsoleScreen(console: DiscoveredConsole, vm: ConsoleViewModel = viewModel()
                 }
             }
         }
-        if (ui.busy) {
+        if (ui.phase == ConsolePhase.Downloading && progress != null) {
+            item { DownloadProgressCard(progress) }
+        } else if (ui.busy) {
             item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
         }
         item {
@@ -480,6 +490,68 @@ fun ConsoleScreen(console: DiscoveredConsole, vm: ConsoleViewModel = viewModel()
                 CopyLogButton(shown)
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadProgressCard(progress: FileProgress) {
+    val fraction = when {
+        progress.total > 0 -> (progress.received.toDouble() / progress.total).coerceIn(0.0, 1.0).toFloat()
+        progress.complete -> 1f
+        else -> 0f
+    }
+    val percent = fraction * 100.0
+    val percentText = String.format(Locale.US, if (percent < 10) "%.1f%%" else "%.0f%%", percent)
+    val filename = progress.path.substringAfterLast('/')
+    val eta = progress.etaSeconds
+    val etaText = if (eta != null && eta > 0) durationText(eta) else null
+    val figures = if (progress.total > 0) {
+        "$percentText · ${formatBytes(progress.received)} / ${formatBytes(progress.total)}"
+    } else {
+        "$percentText · ${formatBytes(progress.received)}"
+    }
+    val state = when {
+        progress.complete -> stringResource(R.string.console_progress_saved)
+        else -> {
+            val speed = progress.bytesPerSecond?.takeIf { it > 0 }?.let { formatSpeed(it) }
+            val remaining = if (etaText != null) {
+                stringResource(R.string.console_progress_remaining, etaText)
+            } else {
+                stringResource(R.string.console_progress_estimating)
+            }
+            if (speed != null) "$speed · $remaining" else remaining
+        }
+    }
+    SectionCard {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                filename,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            Text(
+                "$figures · $state",
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun formatSpeed(bytesPerSecond: Double): String =
+    if (bytesPerSecond < 1.0) "<1 B/s" else "${formatBytes(bytesPerSecond.toLong())}/s"
+
+@Composable
+private fun durationText(seconds: Long): String {
+    val hours = seconds / 3600
+    val minutes = (seconds % 3600) / 60
+    val remainder = seconds % 60
+    return when {
+        hours > 0 -> stringResource(R.string.console_progress_duration_hm, hours, minutes)
+        minutes > 0 -> stringResource(R.string.console_progress_duration_ms, minutes, remainder)
+        else -> stringResource(R.string.console_progress_duration_s, remainder)
     }
 }
 

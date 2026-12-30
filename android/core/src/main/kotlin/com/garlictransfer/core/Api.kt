@@ -38,6 +38,17 @@ data class SaveEntry(
     val downloaded: Boolean,
 )
 
+/** Per-file transfer progress; mirrors the desktop FileProgress payload. */
+data class FileProgress(
+    val entryId: Long,
+    val path: String,
+    val received: Long,
+    val total: Long,
+    val complete: Boolean,
+    val bytesPerSecond: Double?,
+    val etaSeconds: Long?,
+)
+
 sealed interface TransferEvent {
     data class Status(val step: String, val message: String) : TransferEvent
     /** A log line; [detail] lines are technical (English) and only shown when the reader asks for them. */
@@ -46,6 +57,7 @@ sealed interface TransferEvent {
     data class Entries(val entries: List<SaveEntry>, val users: List<ConsoleUser>) : TransferEvent
     data class Ready(val message: String) : TransferEvent
     data class Downloaded(val entryIds: List<Long>) : TransferEvent
+    data class Progress(val progress: FileProgress) : TransferEvent
     data class Done(val message: String) : TransferEvent
     data class Error(val message: String) : TransferEvent
 }

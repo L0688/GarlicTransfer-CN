@@ -80,20 +80,22 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (authJob?.isActive == true) return
         val server = serverUrl.trim().ifEmpty { "https://garlicsaves.com" }
         authMessage = null
+        val context = getApplication<Application>()
         authJob = viewModelScope.launch {
             try {
-                val pending = withContext(Dispatchers.IO) { DeviceAuth.start(server) }
+                val pending = withContext(Dispatchers.IO) { DeviceAuth.start(context, server) }
                 authCode = pending
                 runCatching { openLink(pending.verificationUri) }
                 var credentials: DeviceAuth.Credentials? = null
                 while (credentials == null) {
-                    if (System.currentTimeMillis() > pending.expiresAtMs) throw IllegalStateException("验证码已过期，请重试。")
+                    if (System.currentTimeMillis() > pending.expiresAtMs) {
+                        throw IllegalStateException(context.getString(R.string.auth_code_expired))
+                    }
                     delay(pending.intervalMs)
-                    credentials = withContext(Dispatchers.IO) { DeviceAuth.poll(server, pending) }
+                    credentials = withContext(Dispatchers.IO) { DeviceAuth.poll(context, server, pending) }
                 }
                 workerKey = credentials.workerKey
                 authorizedUser = credentials.authorizedUser
-                val context = getApplication<Application>()
                 AppSettings.save(context, AppSettings.load(context).copy(
                     serverUrl = server, workerKey = credentials.workerKey, installationId = credentials.installationId,
                     authorizedUser = credentials.authorizedUser,

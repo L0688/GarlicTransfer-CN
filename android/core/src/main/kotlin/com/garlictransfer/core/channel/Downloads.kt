@@ -1,6 +1,7 @@
 package com.garlictransfer.core.channel
 
 import com.garlictransfer.core.DtException
+import com.garlictransfer.core.FileProgress
 import com.garlictransfer.core.gfp5.GFP5_HEADER_SIZE
 import com.garlictransfer.core.gfp5.GFP5_MAGIC
 import com.garlictransfer.core.gfp5.Gfp5
@@ -23,6 +24,7 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import kotlin.math.ceil
 
 object Downloads {
     private const val CMD_PREPARE = 0xA0
@@ -69,7 +71,13 @@ object Downloads {
      * writes files as `<name>.part` then renames, and finally writes the entry manifest.json
      * (see poc/dt_download.py for the exact JSON shape). Returns the manifest file.
      */
-    fun downloadEntry(channel: DtChannel, entryId: Long, outputDir: File, packageOnly: Boolean = false): File {
+    fun downloadEntry(
+        channel: DtChannel,
+        entryId: Long,
+        outputDir: File,
+        packageOnly: Boolean = false,
+        onProgress: ((FileProgress) -> Unit)? = null,
+    ): File {
         val sub = channel.request(CMD_TRANSFER, leBuffer(8).putInt(2).putInt(entryId.toInt()).array())
         val response = channel.response(CMD_TRANSFER, sub)
         if (response.result != 0L) {
@@ -101,6 +109,7 @@ object Downloads {
             val partial = File(entryDir, "$name.part")
             val digest = MessageDigest.getInstance("SHA-256")
             var remaining = header.size
+            val progress = if (keep && onProgress != null) ProgressReporter(onProgress, entryId, header.path, header.size) else null
             val stream = if (keep) BufferedOutputStream(FileOutputStream(partial)) else null
             try {
                 while (remaining > 0) {
@@ -109,6 +118,7 @@ object Downloads {
                     stream?.write(chunk)
                     if (keep) digest.update(chunk)
                     remaining -= chunk.size
+                    if (progress != null) progress.update(header.size - remaining)
                 }
             } finally {
                 stream?.close()
@@ -124,6 +134,7 @@ object Downloads {
                     put("header", raw.toHex())
                 },
             )
+            if (progress != null) progress.update(header.size, complete = true)
         }
 
         val filesArray = buildJsonArray { files.forEach { add(it) } }
@@ -181,5 +192,47 @@ object Downloads {
             manifestJson.encodeToString(JsonObject.serializer(), JsonObject(combined)) + "\n",
         )
         return downloaded
+    }
+}
+
+/** Port of the desktop FileProgress: throttled 500 ms reports, 10 s speed window, 22 samples. */
+private class ProgressReporter(
+    private val callback: (FileProgress) -> Unit,
+    private val entryId: Long,
+    private val path: String,
+    private val total: Long,
+) {
+    private var updated = nowMs()
+    private val samples = ArrayDeque<Pair<Long, Long>>()
+
+    init {
+        report(0)
+    }
+
+    private fun report(received: Long, complete: Boolean = false) {
+        samples.addLast(updated to received)
+        if (samples.size > 22) samples.removeFirst()
+        while (samples.size > 2 && samples[1].first <= updated - 10_000) samples.removeFirst()
+        val elapsed = updated - samples[0].first
+        val transferred = received - samples[0].second
+        val rate = if (elapsed >= 1000 && transferred > 0) transferred.toDouble() * 1000.0 / elapsed else null
+        val eta = when {
+            complete -> 0L
+            rate != null -> maxOf(1L, ceil((total - received) / rate).toLong())
+            else -> null
+        }
+        callback(FileProgress(entryId, path, received, total, complete, rate, eta))
+    }
+
+    fun update(received: Long, complete: Boolean = false) {
+        val now = nowMs()
+        if (complete || now - updated >= 500) {
+            updated = now
+            report(received, complete)
+        }
+    }
+
+    private companion object {
+        fun nowMs(): Long = System.nanoTime() / 1_000_000
     }
 }

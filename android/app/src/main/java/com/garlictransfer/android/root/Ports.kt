@@ -2,6 +2,7 @@ package com.garlictransfer.android.root
 
 import android.content.Context
 import android.content.pm.PackageManager
+import com.garlictransfer.android.R
 import com.topjohnwu.superuser.Shell
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -170,10 +171,11 @@ object RootHelper {
     }
 
     /** Adds the redirection; returns null when it is in place, else what iptables said. */
-    fun redirectPorts(): String? = runCatching {
+    fun redirectPorts(context: Context): String? = runCatching {
         val result = Shell.cmd(*redirectCommands().toTypedArray()).exec()
         if (redirectInPlace(result.out)) null
-        else (result.err + result.out).filter { it.isNotBlank() }.takeLast(3).joinToString(" | ").ifBlank { "iptables 未返回任何规则" }
+        else (result.err + result.out).filter { it.isNotBlank() }.takeLast(3).joinToString(" | ")
+            .ifBlank { context.getString(R.string.root_iptables_empty) }
     }.getOrElse { it.message ?: it.javaClass.simpleName }
 
     fun removeRedirect() {
@@ -184,20 +186,22 @@ object RootHelper {
      * Opens the PS5 ports with root: the stock ports when the kernel lets the
      * floor go down, else the iptables redirection. Each step is logged.
      */
-    fun openPorts(log: (String) -> Unit): PortMode? {
+    fun openPorts(context: Context, log: (String) -> Unit): PortMode? {
         if (allowLowPorts()) {
-            log("[root] 已开放 1004-1006 端口（ip_unprivileged_port_start = 1004）")
+            log(context.getString(R.string.root_ports_open))
             return PortMode.STOCK
         }
         val floor = Ports.unprivilegedPortStart()
-        log("[root] ip_unprivileged_port_start " + (if (floor == null) "在此内核中不存在（Linux 4.11 之前）" else "仍为 $floor") +
-            "：改用 iptables 重定向端口")
-        val problem = redirectPorts()
+        log(
+            if (floor == null) context.getString(R.string.root_floor_missing_redirect)
+            else context.getString(R.string.root_floor_still_redirect, floor),
+        )
+        val problem = redirectPorts(context)
         if (problem == null) {
-            log("[root] iptables：TCP 1004/1005 和 UDP 1006 将转发到 $REDIRECT_COMMAND_PORT-$REDIRECT_DISCOVERY_PORT，直到传输结束")
+            log(context.getString(R.string.root_redirect_started, REDIRECT_COMMAND_PORT, REDIRECT_DISCOVERY_PORT))
             return PortMode.REDIRECT
         }
-        log("[root] iptables 无法重定向端口：$problem")
+        log(context.getString(R.string.root_redirect_failed, problem))
         removeRedirect()
         return null
     }
@@ -217,8 +221,12 @@ object RootHelper {
     fun diagnostics(context: Context): List<String> {
         val lines = mutableListOf<String>()
         val manager = RootManager.installed(context)
-        lines += "[root] su ${if (suPresent()) "已找到" else "对此应用不可见"}; 管理器：${manager?.label ?: "未找到"}; " +
-            "shell：${runCatching { Shell.isAppGrantedRoot() }.getOrNull()?.let { if (it) "root" else "非 root" } ?: "尚未打开"}"
+        val suFound = context.getString(if (suPresent()) R.string.root_diag_su_found else R.string.root_diag_su_hidden)
+        val managerLabel = manager?.label ?: context.getString(R.string.root_diag_manager_none)
+        val shellState = runCatching { Shell.isAppGrantedRoot() }.getOrNull()?.let {
+            context.getString(if (it) R.string.root_diag_shell_root else R.string.root_diag_shell_not_root)
+        } ?: context.getString(R.string.root_diag_shell_not_opened)
+        lines += context.getString(R.string.root_diag, suFound, managerLabel, shellState)
         suVersion()?.let { lines += "[root] su -v: $it" }
         return lines
     }

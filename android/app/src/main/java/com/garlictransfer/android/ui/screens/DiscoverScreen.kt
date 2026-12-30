@@ -101,7 +101,12 @@ class DiscoverViewModel(application: Application) : AndroidViewModel(application
                 val merged = (ui.consoles + found).distinctBy { it.host }
                 ui = ui.copy(searching = false, sweeping = false, consoles = merged, searchedOnce = true)
             } catch (failure: Exception) {
-                ui = ui.copy(searching = false, sweeping = false, searchedOnce = true, error = failure.message ?: "搜索失败")
+                ui = ui.copy(
+                    searching = false,
+                    sweeping = false,
+                    searchedOnce = true,
+                    error = failure.message ?: context.getString(R.string.discover_failed),
+                )
             }
         }
     }

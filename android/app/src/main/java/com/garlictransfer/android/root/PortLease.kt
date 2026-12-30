@@ -42,7 +42,7 @@ object PortLease {
         preferences(context).edit()
             .putString(KEY_MODE, "OPENING").putInt(KEY_FLOOR, floor ?: DEFAULT_FLOOR).putInt(KEY_BOOT, bootCount(context))
             .commit()
-        val mode = RootHelper.openPorts(log)
+        val mode = RootHelper.openPorts(context, log)
         if (mode == null) preferences(context).edit().clear().commit()
         else preferences(context).edit().putString(KEY_MODE, mode.name).commit()
         return mode
