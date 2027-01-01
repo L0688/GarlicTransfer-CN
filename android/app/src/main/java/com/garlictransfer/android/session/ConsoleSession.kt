@@ -15,6 +15,7 @@ import com.garlictransfer.core.channel.ChannelException
 import com.garlictransfer.core.channel.DtChannel
 import com.garlictransfer.core.ddp.Ddp
 import com.garlictransfer.core.metadata.Metadata
+import com.garlictransfer.core.localsaves.LocalSaves
 import com.garlictransfer.core.metadata.SqlDbFactory
 import com.garlictransfer.core.oracle.HtosDeriver
 import com.garlictransfer.core.oracle.KeyDeriver
@@ -144,8 +145,10 @@ class ConsoleSession(
             emit(TransferEvent.Status("metadata", context.getString(R.string.session_downloading_metadata)))
             val dataChannel = openDataChannel(host, protocol)
             data = dataChannel
-            Downloads.downloadMetadata(dataChannel, profileDir) { status -> log(status) }
-            refreshInventory()
+            LocalSaves.locked(profileDir) {
+                Downloads.downloadMetadata(dataChannel, profileDir) { status -> log(status) }
+                refreshInventory()
+            }
             emit(TransferEvent.Ready(context.getString(R.string.session_ready)))
         } catch (failure: Exception) {
             close()
@@ -153,7 +156,7 @@ class ConsoleSession(
         }
     }
 
-    fun downloadEntries(entryIds: List<Long>) {
+    fun downloadEntries(entryIds: List<Long>) = LocalSaves.locked(profileDir) {
         val channel = data ?: throw DtException(context.getString(R.string.session_not_open))
         if (entryIds.isEmpty()) throw DtException(context.getString(R.string.session_select_one))
         entryIds.forEachIndexed { index, id ->

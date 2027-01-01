@@ -15,6 +15,12 @@ data class Gfp5Header(
     val path: String,
     val raw: ByteArray,
 ) {
+    val modifiedSeconds: Long?
+        get() {
+            if (isFinal || raw.size != GFP5_HEADER_SIZE || leReader(raw).int.toLong() != GFP5_MAGIC) return null
+            return leReader(raw).getLong(0xD0).takeIf { it in 1577836800L..4102444799L }
+        }
+
     override fun equals(other: Any?): Boolean = other is Gfp5Header && raw.contentEquals(other.raw)
     override fun hashCode(): Int = raw.contentHashCode()
 }

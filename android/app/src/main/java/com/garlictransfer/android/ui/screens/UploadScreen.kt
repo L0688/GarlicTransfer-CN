@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ import com.garlictransfer.android.root.RootState
 import com.garlictransfer.android.session.Profiles
 import com.garlictransfer.android.settings.AppSettings
 import com.garlictransfer.android.ui.LocalSnackbarHostState
+import com.garlictransfer.android.ui.components.ConfirmDialog
 import com.garlictransfer.android.ui.components.CopyLogButton
 import com.garlictransfer.android.ui.components.EmptyState
 import com.garlictransfer.android.ui.components.LogView
@@ -68,7 +70,8 @@ import com.garlictransfer.android.upload.isActive
 import com.garlictransfer.core.ConsoleUser
 import com.garlictransfer.core.EntryKind
 import com.garlictransfer.core.SaveEntry
-import com.garlictransfer.core.channel.Downloads
+import com.garlictransfer.core.localsaves.LocalSaves
+import com.garlictransfer.core.localsaves.UploadSnapshot
 import com.garlictransfer.core.metadata.Metadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -84,6 +87,7 @@ data class UploadUiState(
     val rootState: RootState = RootState.NONE,
     val requestingRoot: Boolean = false,
     val showRootDialog: Boolean = false,
+    val checking: Boolean = false,
     val message: String? = null,
 )
 
@@ -111,14 +115,17 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         if (selected != null) {
             runCatching {
                 val dir = Profiles.dir(context, selected)
-                val db = AndroidSqlDbFactory.open(Profiles.metadata(context, selected))
-                try {
-                    users = Metadata.readUsers(db)
-                    val downloaded = Downloads.indexDownloadedManifests(dir)
-                    saves = Metadata.readInventory(db, downloaded).first
-                        .filter { it.kind == EntryKind.SAVE && it.downloaded }
-                } finally {
-                    runCatching { db.close() }
+                LocalSaves.locked(dir) {
+                    AndroidSqlDbFactory.open(Profiles.metadata(context, selected)).use { db ->
+                        users = Metadata.readUsers(db)
+                        val local = LocalSaves.inventory(dir).filter { it.complete }.associateBy { it.id }
+                        saves = Metadata.readInventory(db, local.keys).first
+                            .filter { it.kind == EntryKind.SAVE && it.downloaded }
+                            .map { row ->
+                                val entry = local.getValue(row.id)
+                                row.copy(title = entry.title, owner = entry.owner, size = entry.files.sumOf { it.size })
+                            }
+                    }
                 }
             }
         }
@@ -168,6 +175,26 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleSave(id: Long) {
         update { it.copy(selectedSaves = if (id in it.selectedSaves) it.selectedSaves - id else it.selectedSaves + id) }
+    }
+
+    fun checkSnapshot() {
+        val state = ui
+        val profile = state.selectedProfile ?: return
+        val user = state.users.firstOrNull { it.id == state.selectedUser } ?: return
+        if (state.checking || state.selectedSaves.isEmpty()) return
+        val context = getApplication<Application>()
+        update { it.copy(checking = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = try {
+                UploadSnapshot.prepare(AndroidSqlDbFactory, Profiles.dir(context, profile), user.id, user.name,
+                    state.selectedSaves.sorted(), context.cacheDir).use {
+                    context.getString(R.string.upload_snapshot_ready, state.selectedSaves.size)
+                }
+            } catch (error: Exception) {
+                context.getString(R.string.library_error, error.message ?: error.javaClass.simpleName)
+            }
+            update { it.copy(checking = false, message = result) }
+        }
     }
 
     fun onStartClicked() {
@@ -273,7 +300,7 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
 }
 
 @Composable
-fun UploadScreen(vm: UploadViewModel = viewModel()) {
+fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> Unit) {
     val ui = vm.ui
     val uploadState by UploadController.state.collectAsState()
     val uploadLog by UploadController.log.collectAsState()
@@ -285,6 +312,17 @@ fun UploadScreen(vm: UploadViewModel = viewModel()) {
             snackbar.showSnackbar(it)
             vm.consumeMessage()
         }
+    }
+
+    var confirm by remember(ui.selectedProfile, ui.selectedUser, ui.selectedSaves) { mutableStateOf(false) }
+    if (confirm) {
+        ConfirmDialog(
+            title = stringResource(R.string.upload_confirm_title),
+            body = stringResource(R.string.upload_confirm_body, ui.selectedUser.orEmpty(), ui.selectedSaves.size),
+            confirmLabel = stringResource(R.string.upload_start),
+            onConfirm = { confirm = false; vm.onStartClicked() },
+            onDismiss = { confirm = false },
+        )
     }
 
     if (ui.showRootDialog) {
@@ -327,6 +365,11 @@ fun UploadScreen(vm: UploadViewModel = viewModel()) {
                     selected = ui.selectedProfile,
                     onSelect = vm::selectProfile,
                 )
+                OutlinedButton(
+                    onClick = { onOpenLibrary(ui.selectedProfile) },
+                    enabled = !uploadState.isActive() && !ui.checking, modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.upload_import_local)) }
+                Text(stringResource(R.string.upload_import_hint), style = MaterialTheme.typography.bodySmall)
             }
         }
 
@@ -404,9 +447,13 @@ fun UploadScreen(vm: UploadViewModel = viewModel()) {
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val ready = !uploadState.isActive() && !ui.checking && ui.selectedUser != null && ui.selectedSaves.isNotEmpty()
+                OutlinedButton(onClick = vm::checkSnapshot, enabled = ready, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(if (ui.checking) R.string.library_working else R.string.upload_snapshot_check))
+                }
                 Button(
-                    onClick = vm::onStartClicked,
-                    enabled = !uploadState.isActive() && ui.selectedUser != null && ui.selectedSaves.isNotEmpty(),
+                    onClick = { confirm = true },
+                    enabled = ready,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))

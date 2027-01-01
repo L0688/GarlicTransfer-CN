@@ -1,135 +1,187 @@
 package com.garlictransfer.core.localsaves
 
 import com.garlictransfer.core.DtException
+import com.garlictransfer.core.EntryKind
+import com.garlictransfer.core.SaveEntry
 import com.garlictransfer.core.metadata.EntryManifest
 import com.garlictransfer.core.metadata.Metadata
 import com.garlictransfer.core.metadata.parseJsonObjectFile
-import com.garlictransfer.core.metadata.toEntryJsonObject
-import com.garlictransfer.core.metadata.toJsonObject
-import com.garlictransfer.core.metadata.toJsonText
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import java.io.File
-import java.io.RandomAccessFile
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+data class SaveKey(val entryId: Long, val file: String)
+
+data class Game(val owner: String, val title: String) {
+    fun expectedEntries(catalog: List<SaveEntry>): Set<Long> = catalog.filter {
+        it.kind == EntryKind.SAVE && it.owner.equals(owner, true) && it.title.equals(title, true)
+    }.map { it.id }.toSet()
+}
 
 data class LocalFile(
     val file: String,
     val path: String,
     val size: Long,
     val sha256: String,
-)
+    val format: SaveFormat = SaveFormat.UNKNOWN,
+    val slot: SlotKind? = null,
+    val time: SaveTime? = null,
+) {
+    val isProtected: Boolean get() = slot == SlotKind.PLAYER || slot == SlotKind.SETTINGS
+}
 
 data class LocalEntry(
     val id: Long,
     val title: String,
     val owner: String,
     val files: List<LocalFile>,
-)
+) {
+    val game get() = Game(owner, title)
+    val complete get() = files.isNotEmpty() && files.none { it.format == SaveFormat.INCOMPLETE }
+    val keys get() = files.map { SaveKey(id, it.file) }
+}
 
-/** Local save library; port of poc/dt_local_saves.py. Revalidating loads refresh size/hash/header from disk. */
+internal fun JsonObject.string(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
+
+internal fun validLeaf(name: String) = name.isNotBlank() && name != "." && name != ".." &&
+    name.none { it == '/' || it == '\\' || it == ':' || it.isISOControl() } &&
+    name.toByteArray().size <= 255
+
+internal fun payload(assets: File, id: Long, name: String): File {
+    if (!validLeaf(name) || name.equals("manifest.json", true)) throw DtException("Invalid payload name: $name")
+    val file = File(assets, "$id/$name").takeIf { it.isFile } ?: File(assets, name)
+    if (!file.isFile || file.canonicalFile != File(assets.canonicalFile, file.relativeTo(assets).path)) {
+        throw DtException("Missing or linked payload: $name")
+    }
+    return file
+}
+
+/** A profile has one root manifest. Downloads and snapshot preparation use the same lock. */
 object LocalSaves {
+    private val locks = ConcurrentHashMap<String, ReentrantLock>()
 
-    fun inventory(assets: File): List<LocalEntry> {
-        val entryIds = sortedSetOf<Long>()
-        val rootManifest = File(assets, "manifest.json")
-        if (rootManifest.isFile) {
-            for (key in parseJsonObjectFile(rootManifest).keys) {
-                if (key.isNotEmpty() && key.all(Char::isDigit)) entryIds.add(key.toLong())
-            }
-        }
-        if (assets.isDirectory) {
-            assets.listFiles()?.forEach { child ->
-                if (child.isDirectory && child.name.isNotEmpty() && child.name.all(Char::isDigit)
-                    && File(child, "manifest.json").isFile
-                ) {
-                    entryIds.add(child.name.toLong())
-                }
-            }
-        }
-        if (entryIds.isEmpty()) throw DtException("no downloaded saves were found under $assets")
-        return entryIds.map { id ->
-            val (actualId, entry) = Metadata.loadManifest(assets, id)
-            publicEntry(actualId, entry)
+    fun <T> locked(assets: File, action: () -> T): T {
+        val lock = locks.computeIfAbsent(assets.canonicalPath) { ReentrantLock() }
+        return lock.withLock {
+            if (lock.holdCount == 1) SaveReplacements.recover(assets)
+            action()
         }
     }
 
-    fun export(assets: File, entryId: Long, filename: String, destinationDir: File): File {
-        val (_, _, sourceFile) = selectedFile(assets, entryId, filename)
+    fun inventory(assets: File): List<LocalEntry> = locked(assets) {
+        val root = File(assets, "manifest.json").takeIf(File::isFile)?.let {
+            runCatching { parseJsonObjectFile(it) }.getOrNull()
+        }
+        val ids = sortedSetOf<Long>()
+        root?.keys?.mapNotNullTo(ids) { it.toLongOrNull() }
+        assets.listFiles()?.forEach { child ->
+            if (child.isDirectory && !Files.isSymbolicLink(child.toPath()) && File(child, "manifest.json").isFile) {
+                child.name.toLongOrNull()?.let { ids.add(it) }
+            }
+        }
+        if (ids.isEmpty()) throw DtException("no downloaded saves were found under $assets")
+        // A broken entry must not hide the other games in the profile.
+        ids.mapNotNull { id ->
+            val raw = runCatching { entryObject(assets, id, root) }.getOrNull() ?: return@mapNotNull null
+            val records = (raw["files"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+            val paths = records.mapNotNull { it.string("path") }
+            val title = runCatching { Metadata.inferTitleId(paths) }.getOrNull() ?: return@mapNotNull null
+            val owner = paths.first().trim('/').split('/').getOrNull(2)?.lowercase() ?: return@mapNotNull null
+            val files = try {
+                val manifest = checked(assets, id, raw)
+                manifest.files.map { item ->
+                    val file = payload(assets, id, item.file)
+                    LocalFile(item.file, item.path, item.size, item.sha256, SaveInfo.format(file),
+                        SaveInfo.slot(title, item.file), item.displayTime())
+                }
+            } catch (_: Exception) {
+                records.map { item ->
+                    LocalFile(item.string("file").orEmpty(), item.string("path").orEmpty(),
+                        (item["size"] as? JsonPrimitive)?.longOrNull ?: 0L, item.string("sha256").orEmpty(),
+                        SaveFormat.INCOMPLETE)
+                }
+            }
+            LocalEntry(id, title, owner, files)
+        }
+    }
+
+    private fun entryObject(assets: File, id: Long, root: JsonObject?): JsonObject {
+        (root?.get(id.toString()) as? JsonObject)?.let { return it }
+        val doc = parseJsonObjectFile(File(assets, "$id/manifest.json"))
+        return doc[id.toString()] as? JsonObject ?: doc
+    }
+
+    /** Validation for library operations is stricter than the legacy metadata refresh API. */
+    internal fun checked(assets: File, id: Long, raw: JsonObject? = null): EntryManifest {
+        val doc = raw ?: entryObject(assets, id, File(assets, "manifest.json").takeIf { it.exists() }?.let(::parseJsonObjectFile))
+        val recorded = doc["files"] as? JsonArray ?: throw DtException("Missing payload list for $id")
+        val names = hashSetOf<String>()
+        var game: Game? = null
+        for (record in recorded) {
+            val item = record as? JsonObject ?: throw DtException("Invalid payload in $id")
+            val name = item.string("file").orEmpty()
+            val path = item.string("path").orEmpty()
+            val identity = saveGame(path, name)
+            if (!names.add(name.lowercase()) || game != null && game != identity) {
+                throw DtException("Duplicate file or mixed users and games in $id")
+            }
+            game = identity
+            payload(assets, id, name)
+        }
+        val entry = Metadata.loadManifest(assets, id).second
+        entry.files.zip(recorded).forEach { (item, record) ->
+            val original = record as JsonObject
+            val hash = original.string("sha256")
+            if ((hash?.length == 64 && !hash.equals(item.sha256, true)) ||
+                ((original["size"] as? JsonPrimitive)?.longOrNull ?: item.size) != item.size
+            ) throw DtException("Size or SHA-256 mismatch for ${item.file}")
+        }
+        return entry
+    }
+
+    internal fun saveGame(path: String, name: String): Game {
+        val parts = path.removePrefix("/").split('/')
+        if (parts.size < 6 || parts[0] != "user" || parts[1] != "home" ||
+            !parts[2].matches(Regex("[0-9a-fA-F]{8}")) || parts[3] !in listOf("savedata_prospero", "savedata") ||
+            parts.last() != name || !parts.all(::validLeaf)
+        ) throw DtException("Invalid save path: $path")
+        return Game(parts[2].lowercase(), Metadata.inferTitleId(listOf(path)))
+    }
+
+    fun export(assets: File, entryId: Long, filename: String, destinationDir: File): File = locked(assets) {
+        val sourceFile = selectedFile(assets, entryId, filename)
         if (!destinationDir.isDirectory) throw DtException("select an existing export directory")
         val target = File(destinationDir, sourceFile.name)
         if (sourceFile.canonicalFile == target.canonicalFile) {
             throw DtException("the export destination is the same as the source file")
         }
         sourceFile.copyTo(target, overwrite = true)
-        return target
     }
 
-    /** Copies [source] over the tracked file atomically, then regenerates size/SHA-256/header and both manifests. */
-    fun import(assets: File, entryId: Long, filename: String, source: File): LocalEntry {
-        val (actualId, _, target) = selectedFile(assets, entryId, filename)
+    /** Keep the explicit one-file operation on the same backup and recovery path as multi-select. */
+    fun import(assets: File, entryId: Long, filename: String, source: File): LocalEntry = locked(assets) {
+        val target = selectedFile(assets, entryId, filename)
         if (!source.isFile || source.length() <= 0) throw DtException("the import image is missing or empty")
         if (source.canonicalFile == target.canonicalFile) {
             throw DtException("the import source and destination are the same file")
         }
-        val temporary = File(target.parentFile, target.name + ".import.tmp")
-        source.copyTo(temporary, overwrite = true)
-        try {
-            RandomAccessFile(temporary, "rw").use { it.fd.sync() }
-            moveAtomic(temporary, target)
-            val (refreshedId, refreshed) = Metadata.loadManifest(assets, actualId)
-            replaceManifest(assets, refreshedId, refreshed)
-            return publicEntry(refreshedId, refreshed)
-        } finally {
-            temporary.delete()
+        val key = SaveKey(entryId, filename)
+        val plan = SaveReplacements.single(assets, key, source)
+        SaveReplacements.commit(assets, plan, includeProtected = true)
+        inventory(assets).single { it.id == entryId }
+    }
+
+    private fun selectedFile(assets: File, id: Long, filename: String): File {
+        if (checked(assets, id).files.none { it.file == filename }) {
+            throw DtException("save file $filename is not present in entry $id")
         }
-    }
-
-    private fun selectedFile(assets: File, entryId: Long, filename: String): Triple<Long, EntryManifest, File> {
-        val (actualId, entry) = Metadata.loadManifest(assets, entryId)
-        if (entry.files.none { it.file == filename }) {
-            throw DtException("save file $filename is not present in entry $entryId")
-        }
-        val path = listOf(File(assets, "$entryId/$filename"), File(assets, filename)).firstOrNull { it.isFile }
-            ?: throw DtException("save file for entry $entryId is missing: $filename")
-        return Triple(actualId, entry, path)
-    }
-
-    private fun publicEntry(entryId: Long, entry: EntryManifest): LocalEntry {
-        val files = entry.files.map { LocalFile(file = it.file, path = it.path, size = it.size, sha256 = it.sha256) }
-        val owner = files.firstOrNull()?.path?.trim('/')?.split('/')?.getOrNull(2) ?: ""
-        return LocalEntry(id = entryId, title = Metadata.inferTitleId(files.map { it.path }), owner = owner, files = files)
-    }
-
-    private fun replaceManifest(assets: File, entryId: Long, entry: EntryManifest) {
-        val rootPath = File(assets, "manifest.json")
-        if (rootPath.isFile) {
-            val document = LinkedHashMap(parseJsonObjectFile(rootPath))
-            document[entryId.toString()] = entry.toEntryJsonObject()
-            writeJsonAtomic(rootPath, JsonObject(document))
-        }
-        val entryPath = File(assets, "$entryId/manifest.json")
-        val document = if (entryPath.isFile) LinkedHashMap(parseJsonObjectFile(entryPath)) else LinkedHashMap()
-        document["entry_id"] = JsonPrimitive(entryId)
-        document["files"] = JsonArray(entry.files.map { it.toJsonObject() })
-        document[entryId.toString()] = entry.toEntryJsonObject()
-        writeJsonAtomic(entryPath, JsonObject(document))
-    }
-
-    private fun writeJsonAtomic(path: File, document: JsonObject) {
-        val temporary = File(path.parentFile, path.name + ".import.tmp")
-        temporary.writeText(document.toJsonText() + "\n")
-        moveAtomic(temporary, path)
-    }
-
-    private fun moveAtomic(source: File, target: File) {
-        try {
-            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: AtomicMoveNotSupportedException) {
-            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
+        return payload(assets, id, filename)
     }
 }

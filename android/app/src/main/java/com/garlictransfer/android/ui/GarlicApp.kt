@@ -55,6 +55,7 @@ import com.garlictransfer.android.ui.screens.ConsoleScreen
 import com.garlictransfer.android.ui.screens.DiscoverScreen
 import com.garlictransfer.android.ui.screens.HelpScreen
 import com.garlictransfer.android.ui.screens.LibraryScreen
+import com.garlictransfer.android.ui.screens.LibraryViewModel
 import com.garlictransfer.android.ui.screens.SettingsScreen
 import com.garlictransfer.android.ui.screens.UploadScreen
 import com.garlictransfer.android.ui.theme.GarlicTransferTheme
@@ -66,6 +67,7 @@ val LocalSnackbarHostState = compositionLocalOf<SnackbarHostState> { error("no s
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
+    val library: LibraryViewModel = viewModel()
     val snackbarHostState = remember { SnackbarHostState() }
     val uploadState by UploadController.state.collectAsState()
     GarlicTransferTheme {
@@ -184,8 +186,11 @@ fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
                     when (screen) {
                         is Screen.Discover -> DiscoverScreen(onOpenConsole = appViewModel::openConsole, onOpenHelp = appViewModel::openHelp)
                         is Screen.Console -> ConsoleScreen(screen.console)
-                        is Screen.Library -> LibraryScreen()
-                        is Screen.Upload -> UploadScreen()
+                        is Screen.Library -> LibraryScreen(library)
+                        is Screen.Upload -> UploadScreen { profile ->
+                            profile?.let(library::selectProfile)
+                            appViewModel.navigate(Screen.Library)
+                        }
                         is Screen.Settings -> SettingsScreen()
                         is Screen.Help -> {
                             androidx.activity.compose.BackHandler(onBack = appViewModel::closeHelp)

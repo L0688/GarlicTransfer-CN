@@ -156,6 +156,8 @@ object Downloads {
 
     /** Rebuilds the root manifest from per-entry manifests; returns the set of downloaded entry ids. */
     fun indexDownloadedManifests(outputDir: File): Set<Long> {
+        val root = File(outputDir, "manifest.json")
+        val old = if (root.isFile) runCatching { Json.parseToJsonElement(root.readText()) as? JsonObject }.getOrNull() else null
         val combined = LinkedHashMap<String, JsonObject>()
         val downloaded = LinkedHashSet<Long>()
         val children = outputDir.listFiles()
@@ -180,6 +182,8 @@ object Downloads {
                 }
                 if (!complete) continue
                 combined[dir.name] = buildJsonObject {
+                    (old?.get(dir.name) as? JsonObject)?.forEach { (key, value) -> put(key, value) }
+                    entry?.forEach { (key, value) -> put(key, value) }
                     put("files", files)
                     put("final_header", finalHeader)
                 }
@@ -188,9 +192,10 @@ object Downloads {
                 continue
             }
         }
-        File(outputDir, "manifest.json").writeText(
-            manifestJson.encodeToString(JsonObject.serializer(), JsonObject(combined)) + "\n",
-        )
+        val fields = old.orEmpty().filterKeys { it.toLongOrNull() == null && it !in setOf("entry_id", "files", "final_header") }
+        val temp = File(outputDir, "manifest.json.part")
+        temp.writeText(manifestJson.encodeToString(JsonObject.serializer(), JsonObject(fields + combined)) + "\n")
+        Files.move(temp.toPath(), root.toPath(), StandardCopyOption.REPLACE_EXISTING)
         return downloaded
     }
 }

@@ -8,6 +8,7 @@ import com.garlictransfer.core.gfp5.GFP5_HEADER_SIZE
 import com.garlictransfer.core.gfp5.GFP5_MAGIC
 import com.garlictransfer.core.gfp5.GFP5_MODE_REGULAR
 import com.garlictransfer.core.gfp5.Gfp5
+import com.garlictransfer.core.localsaves.validLeaf
 import com.garlictransfer.core.util.hexToBytes
 import com.garlictransfer.core.util.leReader
 import com.garlictransfer.core.util.toHex
@@ -123,7 +124,11 @@ object Metadata {
             manifestPath = File(assets, "$entryId/manifest.json")
         }
         if (!manifestPath.isFile) throw DtException("save manifest not found under $assets")
-        val root = parseJsonObjectFile(manifestPath)
+        var root = parseJsonObjectFile(manifestPath)
+        if (entryId != null && root[entryId.toString()] == null) {
+            val local = File(assets, "$entryId/manifest.json")
+            if (local.isFile && local != manifestPath) root = parseJsonObjectFile(local)
+        }
         if (root.isEmpty()) throw DtException("no downloaded saves were found; download save data before uploading")
         val id: Long = entryId ?: run {
             (root["entry_id"] as? JsonPrimitive)?.longOrNull?.let { return@run it }
@@ -144,7 +149,7 @@ object Metadata {
             val item = element as? JsonObject ?: throw DtException("entry $id has an invalid save filename")
             val rawName = (item["file"] as? JsonPrimitive)?.contentOrNull ?: ""
             val name = File(rawName).name
-            if (name.isEmpty() || name != rawName) throw DtException("entry $id has an invalid save filename")
+            if (name in setOf("", ".", "..", "manifest.json") || name != rawName || '\\' in name || '\u0000' in name) throw DtException("entry $id has an invalid save filename")
             val path = listOf(File(assets, "$id/$name"), File(assets, name)).firstOrNull { it.isFile }
                 ?: throw DtException("save file for entry $id is missing: $name")
             val header = (item["header"] as? JsonPrimitive)?.contentOrNull
@@ -155,6 +160,7 @@ object Metadata {
                 size = (item["size"] as? JsonPrimitive)?.longOrNull ?: 0,
                 sha256 = (item["sha256"] as? JsonPrimitive)?.contentOrNull ?: "",
                 header = header,
+                replacementTime = (item["replacement_time"] as? JsonPrimitive)?.longOrNull,
             )
             validatePayload(path, id, payload)
             payload
@@ -184,6 +190,7 @@ object Metadata {
             throw DtException("save file ${item.file} has an invalid GFP5 header")
         }
         if (gfp5EntryId(header) != entryId) throw DtException("save file ${item.file} has a mismatched GFP5 entry ID")
+        if (header[274].toInt() != 0) throw DtException("unexpected GFP5 final header for ${item.file}")
         val headerPath = try {
             gfp5Path(header)
         } catch (e: CharacterCodingException) {
@@ -193,9 +200,18 @@ object Metadata {
         if (!file.isFile) throw DtException("save file ${item.file} is missing")
         val actualSize = file.length()
         if (actualSize <= 0) throw DtException("save file ${item.file} is empty")
-        item.header = Gfp5.patchSize(header, actualSize).toHex()
+        val actualHash = sha256Hex(file)
+        if ((item.sha256.length == 64 && !item.sha256.equals(actualHash, ignoreCase = true)) ||
+            (item.size > 0 && item.size != actualSize) || Gfp5.parse(header).size != actualSize
+        ) {
+            // A local edit invalidates the time associated with the old payload, even at equal size.
+            item.replacementTime = 0
+        }
+        if (leReader(header).getLong(0x20) != actualSize || leReader(header).getLong(0xF0) != actualSize) {
+            item.header = Gfp5.patchSize(header, actualSize).toHex()
+        }
         item.size = actualSize
-        item.sha256 = sha256Hex(file)
+        item.sha256 = actualHash
     }
 
     fun createMetadata(
@@ -364,29 +380,45 @@ object Metadata {
         userName: String,
         manifestOutput: File? = null,
         sourceMetadata: File? = null,
+    ): File = createExternalSaves(
+        dbFactory, output, userId, titleId, listOf(imagePath), assets, userName, manifestOutput, sourceMetadata,
+    )
+
+    /** One entry per isolated workspace, with one header for each image and one terminal header. */
+    fun createExternalSaves(
+        dbFactory: SqlDbFactory,
+        output: File,
+        userId: String,
+        titleId: String,
+        images: List<File>,
+        assets: File,
+        userName: String,
+        manifestOutput: File? = null,
+        sourceMetadata: File? = null,
     ): File {
         val normalizedUser = validateUser(userId, userName)
         val title = titleId.uppercase()
         if (!STRICT_TITLE_ID_REGEX.matches(title)) throw DtException("title ID must be exactly 9 letters or digits")
-        if (!imagePath.isFile || imagePath.length() <= 0) throw DtException("external save container is missing or empty")
+        if (images.isEmpty() || images.any { !it.isFile || it.length() <= 0 }) {
+            throw DtException("external save container is missing or empty")
+        }
+        if (images.map { it.name.lowercase() }.distinct().size != images.size ||
+            images.any { !validLeaf(it.name) || it.name.equals("manifest.json", true) || Files.isSymbolicLink(it.toPath()) }
+        ) throw DtException("invalid or duplicate image name")
         val entryId = EXTERNAL_SAVE_ENTRY_ID
         val entryDirectory = File(assets, entryId.toString())
-        entryDirectory.mkdirs()
-        val destination = File(entryDirectory, imagePath.name)
-        if (imagePath.canonicalFile != destination.canonicalFile) {
-            imagePath.copyTo(destination, overwrite = true)
+        if (File(entryDirectory, "manifest.json").exists() || File(assets, "manifest.json").exists()) {
+            throw DtException("use a new workspace for each external save")
         }
-        val sourcePath = "/user/home/$normalizedUser/savedata_prospero/$title/${imagePath.name}"
-        val header = Gfp5.build(entryId, destination.length(), sourcePath, mode = GFP5_MODE_REGULAR)
-        val finalHeader = Gfp5.finalHeader(entryId)
-        val item = PayloadFile(
-            path = sourcePath,
-            file = imagePath.name,
-            size = destination.length(),
-            sha256 = "",
-            header = header.toHex(),
-        )
-        val manifest = EntryManifest(entryId, mutableListOf(item), finalHeader.toHex())
+        entryDirectory.mkdirs()
+        val files = images.map { image ->
+            val destination = File(entryDirectory, image.name)
+            if (image.canonicalFile != destination.canonicalFile) image.copyTo(destination)
+            val path = "/user/home/$normalizedUser/savedata_prospero/$title/${image.name}"
+            val header = Gfp5.build(entryId, destination.length(), path, mode = GFP5_MODE_REGULAR)
+            PayloadFile(path, image.name, destination.length(), sha256Hex(destination), header.toHex())
+        }
+        val manifest = EntryManifest(entryId, files.toMutableList(), Gfp5.finalHeader(entryId).toHex())
         File(entryDirectory, "manifest.json").writeText(manifest.toJson() + "\n")
         return createMetadata(dbFactory, output, normalizedUser, title, entryId, assets, userName, manifestOutput, sourceMetadata)
     }
@@ -556,10 +588,10 @@ object Metadata {
         return decoder.decode(ByteBuffer.wrap(header, 276, end - 276)).toString()
     }
 
-    private fun sha256Hex(file: File): String {
+    internal fun sha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { stream ->
-            val buffer = ByteArray(0x200000)
+            val buffer = ByteArray(128 * 1024)
             while (true) {
                 val read = stream.read(buffer)
                 if (read < 0) break

@@ -809,7 +809,11 @@ class UploadServer(
                     Metadata.syncUploadMetadata(db, entryId, Metadata.inferTitleId(manifest.files.map { it.path }), manifest.files)
                 }
             }
-            File(config.manifestPath).writeText(manifest.toJson())
+            // Never replace the shared index with just the last requested entry.
+            val report = File(config.manifestPath)
+            if (report.canonicalFile != File(assets, "manifest.json").canonicalFile) {
+                report.writeText(manifest.toJson())
+            }
             for ((item, file) in resolved) {
                 log("[data] GFP5 id=$entryId type=$fileType path=${item.path} size=${item.size}")
                 records.send(keys.sendKey, keys.sendNoncePrefix, sequence++, item.header.hexToBytes())
