@@ -1,24 +1,15 @@
 package com.garlictransfer.android.ui.screens
 
-import android.content.ContentProvider
-import android.content.ContentResolver
-import android.content.ContentValues
-import android.content.ContextWrapper
-import android.content.pm.ProviderInfo
 import android.content.res.Configuration
-import android.database.Cursor
-import android.database.MatrixCursor
-import android.net.Uri
-import android.os.ParcelFileDescriptor
-import android.provider.DocumentsContract
-import android.provider.DocumentsContract.Document
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.garlictransfer.android.R
 import com.garlictransfer.core.localsaves.SaveFormat
+import com.garlictransfer.core.localsaves.SaveImports
 import com.garlictransfer.core.localsaves.SaveInbox
+import com.topjohnwu.superuser.nio.FileSystemManager
 import java.io.File
+import java.nio.file.Files
 import java.util.Locale
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -40,56 +31,42 @@ class SaveDocumentsTest {
         assertEquals("手动存档 0003", zh.getString(R.string.library_manual, "0003"))
         assertTrue(zh.getString(R.string.library_change_count, 1, 17).contains("保留 17"))
         assertTrue(en.getString(R.string.library_change_count, 1, 17).contains("Keep 17"))
+        assertEquals("导入存档库", zh.getString(R.string.library_save_import))
+        assertEquals("Import to library", en.getString(R.string.library_save_import))
+        assertTrue(zh.getString(R.string.browser_restricted).contains("/data/"))
+        assertTrue(en.getString(R.string.browser_restricted).contains("/data/"))
     }
 
-    /** Simulate URIs returned by the system picker with no external storage permissions. */
-    @Test @SdkSuppress(minSdkVersion = 29)
-    fun pickedFilesAndTreesKeepTheirNamesAndBytes() {
-        val testAuthority = "com.garlictransfer.test.library"
-        val data = ByteArray(4096).apply { "pfsSKKey".toByteArray().copyInto(this, 0x800) }
-        val source = File.createTempFile("image-", ".bin", context.cacheDir).apply { writeBytes(data) }
-        val provider = object : ContentProvider() {
-            override fun onCreate() = true
-            override fun getType(uri: Uri) = "application/octet-stream"
-            override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
-                selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
-                val children = uri.lastPathSegment == "children"
-                val folder = !children && uri.lastPathSegment == "root"
-                val names = requireNotNull(projection)
-                return MatrixCursor(names).apply {
-                    val row = newRow()
-                    names.forEach { column ->
-                        row.add(when (column) {
-                            Document.COLUMN_DOCUMENT_ID -> "image"
-                            Document.COLUMN_DISPLAY_NAME -> if (folder) "PPSA01547" else "sdimg_SAVEDATASARC0003"
-                            else -> "application/octet-stream"
-                        })
-                    }
+    /** Exercise both file backends with app-owned test files. No su prompt or system picker. */
+    @Test fun localAndLibsuReadersKeepNamesAndBytes() {
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "browser-").toFile()
+        try {
+            val scratch = File(root, "private").apply { mkdir() }
+            val data = ByteArray(4096).apply { "pfsSKKey".toByteArray().copyInto(this, 0x800) }
+            val dir = File(root, "PPSA01547").apply { mkdir() }
+            val name = "sdimg_SAVEDATASARC0003"
+            File(dir, name).writeBytes(data)
+            val browser = SaveDocuments(scratch)
+            val imports = SaveImports(File(scratch, "imports"))
+            for (folder in listOf(dir, FileSystemManager.getLocal().getFile(dir.path))) {
+                val child = browser.entries(folder).single().file
+                for (tree in listOf(false, true)) SaveInbox(scratch).use { inbox ->
+                    browser.read(inbox, SaveSelection(listOf(if (tree) folder else child), tree))
+                    val save = inbox.inspect().single()
+                    assertEquals(name, save.filename)
+                    assertEquals(if (tree) "PPSA01547" else null, save.title)
+                    assertEquals(SaveFormat.ENCRYPTED, save.format)
+                    assertArrayEquals(data, save.source.readBytes())
+                    val saved = imports.save(inbox, folder.name)
+                    val target = File(root, saved.id).apply { mkdir() }
+                    browser.export(target, imports.originals(saved), "copy")
+                    assertArrayEquals(data, File(target, "copy/${save.relativePath}").readBytes())
+                    imports.remove(saved, scratch)
                 }
             }
-            override fun openFile(uri: Uri, mode: String) =
-                ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
-            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-            override fun delete(uri: Uri, where: String?, args: Array<out String>?) = 0
-            override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<out String>?) = 0
-        }
-        provider.attachInfo(context, ProviderInfo().apply { this.authority = testAuthority })
-        val test = object : ContextWrapper(context) {
-            override fun getContentResolver(): ContentResolver = ContentResolver.wrap(provider)
-        }
-        try {
-            val picker = SaveDocuments(test) {}
-            for (tree in listOf(false, true)) SaveInbox(context.cacheDir).use { inbox ->
-                if (tree) picker.folder(inbox, DocumentsContract.buildTreeDocumentUri(testAuthority, "root"))
-                else picker.documents(inbox, listOf(DocumentsContract.buildDocumentUri(testAuthority, "image")))
-                val save = inbox.inspect().single()
-                assertEquals("sdimg_SAVEDATASARC0003", save.filename)
-                assertEquals(if (tree) "PPSA01547" else null, save.title)
-                assertEquals(SaveFormat.ENCRYPTED, save.format)
-                assertArrayEquals(data, save.source.readBytes())
-            }
+            assertTrue(imports.list().isEmpty())
         } finally {
-            source.delete()
+            root.deleteRecursively()
         }
     }
 }

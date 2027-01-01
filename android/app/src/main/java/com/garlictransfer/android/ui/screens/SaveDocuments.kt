@@ -1,105 +1,122 @@
 package com.garlictransfer.android.ui.screens
 
-import android.content.ContentResolver
-import android.content.Context
-import android.net.Uri
-import android.provider.DocumentsContract
-import android.provider.DocumentsContract.Document
-import android.provider.OpenableColumns
-import com.garlictransfer.android.R
+import com.garlictransfer.core.localsaves.SaveException
 import com.garlictransfer.core.localsaves.SaveInbox
+import com.garlictransfer.core.localsaves.SaveIssue
+import com.topjohnwu.superuser.nio.ExtendedFile
 import java.io.File
+import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.WRITE
 
-/** SAF never exposes a path to the save library. Every export creates a new document. */
-internal class SaveDocuments(private val context: Context, private val check: () -> Unit) {
-    private val resolver: ContentResolver = context.contentResolver
+internal data class BrowserEntry(val file: File, val directory: Boolean, val size: Long)
+internal data class SaveSelection(val items: List<File>, val folder: Boolean)
 
-    private fun readFailure(): Nothing = error(context.getString(R.string.library_import_read_failed))
-    private fun writeFailure(): Nothing = error(context.getString(R.string.library_export_write_failed))
+/** Normal files and authorized, read-only libsu inputs share the same checks. */
+internal class SaveDocuments(private val privateDir: File, private val check: () -> Unit = {}) {
+    private fun linked(file: File) =
+        if (file is ExtendedFile) file.isSymlink else Files.isSymbolicLink(file.toPath())
 
-    private fun name(uri: Uri): String =
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        } ?: readFailure()
-
-    private fun leaf(value: String): String {
-        if (value.isBlank() || value == "." || value == ".." || '/' in value || '\\' in value) readFailure()
-        return value
-    }
-
-    private fun add(inbox: SaveInbox, uri: Uri, path: String) {
+    private fun checked(file: File) {
         check()
-        resolver.openInputStream(uri)?.use { inbox.add(path, it) } ?: readFailure()
+        if (linked(file)) throw SaveException(SaveIssue.ARCHIVE, file.name)
+        if (!file.isAbsolute || file.canonicalFile.toPath().startsWith(privateDir.canonicalFile.toPath())) {
+            throw AccessDeniedException(file.path)
+        }
     }
 
-    fun documents(inbox: SaveInbox, files: List<Uri>) {
-        files.forEach { add(inbox, it, leaf(name(it))) }
-    }
-
-    fun folder(inbox: SaveInbox, tree: Uri) {
-        val visited = hashSetOf<String>()
-        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
-        fun visit(id: String, prefix: String, depth: Int) {
+    /** Never treat a denied directory as an empty directory. */
+    fun entries(folder: File): List<BrowserEntry> {
+        checked(folder)
+        return (folder.listFiles() ?: throw AccessDeniedException(folder.path)).mapNotNull { item ->
             check()
-            if (depth > 16 || !visited.add(id) || visited.size > 4096) readFailure()
-            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-            resolver.query(children, columns, null, null, null)?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val child = cursor.getString(0) ?: readFailure()
-                    val path = prefix + leaf(cursor.getString(1) ?: readFailure())
-                    if (cursor.getString(2) == Document.MIME_TYPE_DIR) {
-                        visit(child, "$path/", depth + 1)
-                    } else {
-                        add(inbox, DocumentsContract.buildDocumentUriUsingTree(tree, child), path)
-                    }
-                }
-            } ?: readFailure()
-        }
-        val root = DocumentsContract.getTreeDocumentId(tree)
-        // Preserve a game ID on the selected folder itself, even for a plain tree of images.
-        val title = Regex("(?i)(?:PPSA|CUSA)[0-9]{5}").find(name(parent(tree)))?.value
-        visit(root, title?.let { "$it/" }.orEmpty(), 0)
+            when {
+                linked(item) -> null
+                item.isDirectory -> BrowserEntry(item, true, 0)
+                item.isFile -> BrowserEntry(item, false, item.length())
+                else -> null
+            }
+        }.sortedWith(compareByDescending<BrowserEntry> { it.directory }.thenBy { it.file.name.lowercase() })
     }
 
-    private fun parent(tree: Uri): Uri =
-        DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    // Selecting a parent of the private staging directory would recursively copy the import into itself.
+    fun canImportFolder(dir: File): Boolean =
+        dir.isDirectory && !privateDir.canonicalFile.toPath().startsWith(dir.canonicalFile.toPath())
 
-    fun export(tree: Uri, source: File, label: String = source.name) {
-        write(parent(tree), source, label, topLevel = true)
-    }
-
-    private fun write(parent: Uri, source: File, label: String, topLevel: Boolean) {
-        check()
-        val type = when {
-            source.isDirectory -> Document.MIME_TYPE_DIR
-            source.extension.equals("zip", true) -> "application/zip"
-            else -> "application/octet-stream"
-        }
-        val created = DocumentsContract.createDocument(resolver, parent, type, label)
-            ?: error(context.getString(R.string.library_export_create_failed))
-        try {
-            // Providers may append an extension or disambiguator. A changed inner name breaks the index.
-            if (!topLevel && name(created) != label) writeFailure()
-            if (source.isDirectory) {
-                val files = source.listFiles() ?: writeFailure()
-                files.sortedBy { it.name == "_backup_index.json" }.forEach {
-                    write(created, it, it.name, topLevel = false)
+    fun read(inbox: SaveInbox, selection: SaveSelection) {
+        val seen = hashSetOf<String>()
+        var count = 0
+        fun visit(file: File, path: String, depth: Int) {
+            checked(file)
+            if (depth > 16 || (depth > 0 && ++count > 4096)) throw SaveException(SaveIssue.LIMIT)
+            if (file.isDirectory && selection.folder) {
+                if (!seen.add(file.canonicalPath)) throw SaveException(SaveIssue.DUPLICATE, path)
+                val children = file.listFiles() ?: throw AccessDeniedException(file.path)
+                for (child in children) {
+                    visit(child, if (path.isEmpty()) child.name else "$path/${child.name}", depth + 1)
                 }
             } else {
-                resolver.openOutputStream(created)?.use { output ->
-                    source.inputStream().use { input ->
+                if (!file.isFile) throw AccessDeniedException(file.path)
+                val size = file.length()
+                val modified = file.lastModified()
+                val stream = if (file is ExtendedFile) file.newInputStream()
+                    else Files.newInputStream(file.toPath(), NOFOLLOW_LINKS)
+                stream.use { inbox.add(path, it) }
+                // A disconnected remote pipe can signal EOF instead of throwing.
+                if (File(inbox.originals, path).length() != size || size != file.length() || modified != file.lastModified()) {
+                    throw SaveException(SaveIssue.CHANGED, path)
+                }
+            }
+        }
+        if (selection.folder) {
+            val dir = selection.items.single()
+            if (!canImportFolder(dir)) throw AccessDeniedException(dir.path)
+            val title = Regex("(?i)(?:PPSA|CUSA)[0-9]{5}").find(dir.name)?.value
+            val owner = dir.name.takeIf { it.matches(Regex("[0-9a-fA-F]{8}")) }
+            visit(dir, title ?: owner.orEmpty(), 0)
+        } else {
+            for (file in selection.items) visit(file, file.name, 1)
+        }
+    }
+
+    /** Export only as the app user, with exclusive creation and no writes into the private library. */
+    fun export(folder: File, source: File, label: String = source.name) {
+        checked(folder)
+        if (folder is ExtendedFile || !folder.isDirectory) throw AccessDeniedException(folder.path)
+        val created = mutableListOf<File>()
+        fun write(parent: File, input: File, name: String) {
+            check()
+            if (name.isBlank() || name == "." || name == ".." || '/' in name || '\\' in name || linked(input)) {
+                throw SaveException(SaveIssue.ARCHIVE, name)
+            }
+            val child = File(parent, name)
+            if (input.isDirectory) {
+                Files.createDirectory(child.toPath())
+                created.add(child)
+                val files = input.listFiles() ?: throw IOException(input.path)
+                files.sortedBy { it.name == "_backup_index.json" }.forEach { write(child, it, it.name) }
+            } else {
+                Files.newOutputStream(child.toPath(), CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { output ->
+                    created.add(child)
+                    input.inputStream().use { stream ->
                         val buffer = ByteArray(128 * 1024)
                         while (true) {
                             check()
-                            val n = input.read(buffer)
-                            if (n == -1) break
+                            val n = stream.read(buffer)
+                            if (n < 0) break
                             output.write(buffer, 0, n)
                         }
                     }
-                } ?: writeFailure()
+                }
             }
+        }
+        try {
+            write(folder.canonicalFile, source, label)
         } catch (e: Exception) {
-            runCatching { DocumentsContract.deleteDocument(resolver, created) }
+            created.asReversed().forEach { it.delete() }
             throw e
         }
     }

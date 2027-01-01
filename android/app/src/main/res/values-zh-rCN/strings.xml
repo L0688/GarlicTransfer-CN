@@ -59,7 +59,7 @@
         <item quantity="other">所有者 %1$s · %2$d 个文件 · %3$s</item>
     </plurals>
     <string name="library_profile">主机档案</string>
-    <string name="library_empty">还没有下载任何存档。请先在“发现”页浏览主机并下载一些存档。</string>
+    <string name="library_empty">还没有存档。可以直接导入手机上的存档，或从“发现”页下载主机存档。</string>
     <string name="library_export">导出</string>
     <string name="library_replace">替换</string>
     <string name="library_replace_title">选择替换来源</string>
@@ -145,7 +145,7 @@
     <string name="help_browse_title">下载存档</string>
     <string name="help_browse_body">① 输入要下载存档的 PS5 用户的 PSN 账号 ID。\n② 点击“浏览存档”。\n③ 当应用提示时，短按一次 PS5 电源键，直到听到提示音。\n④ 勾选存档，然后点击“下载所选”。</string>
     <string name="help_library_title">你的存档</string>
-    <string name="help_library_body">① 已下载的存档位于“存档库”，按 PS5 分组。\n② 卸载应用会删除这些存档：如需保留，请先复制到 PC。</string>
+    <string name="help_library_body">① 在“存档库”点“导入存档”，选择文件、ZIP 或文件夹，核对后点“导入存档库”。无需先连接 PS5。\n② 下载目标游戏的存档后，可从“已导入存档”选择目标并核对替换。卸载应用前请先导出需要保留的存档。</string>
     <string name="help_upload_title">上传存档到 PS5（root）</string>
     <string name="help_upload_body">① 点击“授予 root”，然后在 Magisk（或 KernelSU / APatch）中允许 GarlicTransfer。\n② 选择 PS5 用户和要上传的存档。\n③ 点击“开始传输”。\n④ 在 PS5 上：设置 → 系统 → 系统软件 → 数据传输 → 继续 → GarlicTransfer。</string>
     <string name="help_trouble_title">遇到问题？</string>
@@ -252,10 +252,10 @@
     <string name="library_clear">清空选择</string>
     <string name="library_batch_export">批量导出</string>
     <string name="library_batch_replace">批量替换</string>
-    <string name="library_inspect">查看文件、文件夹或 ZIP</string>
-    <string name="library_guidance">展开游戏可多选存档。导入和替换只在手机上进行，未启用存档加解密服务。</string>
+    <string name="library_inspect">导入存档</string>
+    <string name="library_guidance">文件、ZIP 和文件夹都能直接导入，无需先下载游戏。导入后可选择已下载的槽位替换。</string>
     <string name="library_entry_id">条目 %1$d</string>
-    <string name="library_inspect_hint">查看所选内容的副本，可将原件另存到其他文件夹。如需替换，请先在存档库选择游戏或槽位。</string>
+    <string name="library_inspect_hint">点选文件或 ZIP，可多选。要导入整个文件夹，请先进入，再点“选择此文件夹”。</string>
     <string name="library_merge_hint">按用户、游戏、条目和文件路径匹配，保留手机上独有的文件。确认前可查看差异。</string>
     <string name="library_selection_hint">每个选中的文件都需要唯一匹配。请核对主机档案、用户和游戏。</string>
     <string name="library_file_zip">文件或 ZIP</string>
@@ -291,7 +291,7 @@
     <string name="library_backup_date">备份来源时间 · %1$s</string>
     <string name="library_review">核对存档</string>
     <string name="library_conflict">无法替换。%1$s</string>
-    <string name="library_no_target">当前仅预览。可另存副本，或返回存档库选择要替换的目标。</string>
+    <string name="library_no_target">导入会在手机的存档库中保留一份副本。不会替换已有存档，也不会回传主机。</string>
     <string name="library_local_only">替换前会保留恢复副本。请确认手机上的存档是最新下载的，且来自同一台主机、同一用户和游戏。</string>
     <string name="library_no_service">未配置获授权的存档处理服务，未加密的工作目录不能直接回传主机。</string>
     <string name="library_confirm_protected">同时替换下方列出的玩家资料和游戏设置</string>
@@ -307,7 +307,7 @@
     <string name="upload_confirm_title">确认准备回传 PS5？</string>
     <string name="upload_confirm_body">将以用户 %1$s 回传 %2$d 个条目。每个条目会完整发送，可能覆盖主机上的新进度。请先确认已备份。</string>
     <string name="upload_import_local">去存档库导入</string>
-    <string name="upload_import_hint">先在存档库选择对应游戏或槽位并合并文件，再返回此处校验完整条目。</string>
+    <string name="upload_import_hint">可先把文件导入手机存档库。选择已下载的目标并确认替换后，再来这里校验完整条目。</string>
     <string name="upload_snapshot_check">校验离线回传快照</string>
     <string name="library_issue_profile">备份来自其他主机档案。</string>
     <string name="library_issue_missing">缺少选中的文件或条目不完整，请完整下载后核对所选内容。</string>
@@ -321,4 +321,41 @@
     <string name="library_issue_damaged">备份不完整或校验未通过，请检查原备份。</string>
     <string name="library_issue_archive">请使用普通 ZIP，移除密码、嵌套压缩包、链接和重复路径。</string>
     <string name="library_issue_limit">选择的内容不能超过 8 GiB、4096 个项目和 16 层目录。</string>
+
+    <string name="library_save_import">导入存档库</string>
+    <string name="library_imports">已导入存档（%1$d）</string>
+    <string name="library_import_details">%1$s 导入 · %2$d 个文件 · %3$s</string>
+    <string name="library_batch_name">%1$s 等 %2$d 项</string>
+    <string name="library_stored">已将“%1$s”导入存档库，共 %2$d 个文件。可在“已导入存档”中查看，稍后再选目标。</string>
+    <string name="library_open_import">查看与替换</string>
+    <string name="library_target">选择替换目标</string>
+    <string name="library_target_hint">请核对主机、用户和游戏。单个镜像可指定槽位，多个镜像按路径匹配。下一步将预览差异。</string>
+    <string name="library_target_merge">按路径合并到本游戏</string>
+    <string name="library_target_selection">使用库中已选的 %1$d 个文件</string>
+    <string name="library_choose_target">选择替换目标（%1$d）</string>
+    <string name="library_stored_hint">可选一个镜像指定槽位，或选择多个按路径匹配。不勾选时会预览全部可用镜像。</string>
+    <string name="library_download_later">原件已保存在手机上。需要替换时，请先在“发现”下载目标游戏的完整存档，再回到这里选择目标。</string>
+    <string name="library_remove">移除导入副本</string>
+    <string name="library_remove_hint">从存档库移除“%1$s”？仅删除这份导入副本，来源文件和已下载存档都会保留。</string>
+    <string name="library_exists">已存在同名文件或文件夹。请换一个目录。\n%1$s</string>
+    <string name="browser_path">文件夹路径</string>
+    <string name="browser_parent">上一级</string>
+    <string name="browser_go">前往</string>
+    <string name="browser_downloads">下载</string>
+    <string name="browser_storage">内部存储</string>
+    <string name="browser_app">应用文件夹</string>
+    <string name="browser_absolute">请输入以 / 开头的文件夹路径。</string>
+    <string name="browser_allow_storage">授权共享存储</string>
+    <string name="browser_storage_denied">共享存储未授权。可使用应用文件夹，或在系统设置中允许文件访问。</string>
+    <string name="browser_root">Root 读取</string>
+    <string name="browser_root_off">退出 Root 读取</string>
+    <string name="browser_root_denied">未获得 Root 读取权限。请在设备的 Root 管理器中检查授权，也可以选择普通可读目录。</string>
+    <string name="browser_restricted">无法读取这个目录。检查路径和共享存储授权。访问 /data/ 通常需要点“Root 读取”并授权。</string>
+    <string name="browser_unavailable">路径不存在或权限不足。请输入可访问的目录，或选择其他文件夹。</string>
+    <string name="browser_empty">这里没有可选项目</string>
+    <string name="browser_export_hint">选择应用可写的目录。导出时只创建新文件，不使用 Root 写入。</string>
+    <string name="browser_export_here">导出到此目录</string>
+    <string name="browser_child">可选择文件或进入具体存档文件夹。当前目录包含应用数据，不能整目录导入。</string>
+    <string name="browser_folder">选择此文件夹</string>
+    <string name="browser_files">预览选中项（%1$d）</string>
 </resources>

@@ -54,6 +54,28 @@ class UploadSnapshotTest {
         assertFalse(snapshot.assets.exists())
     }
 
+    @Test fun `replace a downloaded slot from a previously imported file then verify offline`() {
+        val imports = SaveImports(File(root, "imports"))
+        val saved = SaveInbox(root).use { box ->
+            box.add("new-slot", image(96).inputStream())
+            box.inspect()
+            imports.save(box, "new-slot")
+        }
+        val assets = library()
+        SaveInbox(root).use { box ->
+            val input = imports.open(saved, box).single()
+            val plan = SaveReplacements.single(assets, SaveKey(15, slots[3]), input)
+            SaveReplacements.commit(assets, plan)
+        }
+        UploadSnapshot.prepare(JdbcSqlDb.Factory, assets, OWNER, "tester", listOf(15), root).use {
+            it.verify(JdbcSqlDb.Factory, OWNER, setOf(15L))
+            slots.forEachIndexed { i, name ->
+                assertArrayEquals(image(if (i == 3) 96 else i), File(it.assets, "15/$name").readBytes())
+            }
+        }
+        assertArrayEquals(image(96), File(imports.originals(saved), "new-slot").readBytes())
+    }
+
     @Test fun `database mismatch fails preflight and leaves no snapshot behind`() {
         val assets = library()
         withDb(File(assets, "metadata.db")) { it.exec("DELETE FROM dir_entry_info_tbl WHERE id = 15") }

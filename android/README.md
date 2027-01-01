@@ -28,8 +28,13 @@ The port is split into two Gradle modules:
   command channel (0x91 power flow, 0x92 echo, 0xA1, 0x93, 0x94, 0xB0-B3), data channel
   (0xA0 busy dance, 0xB2 metadata + save chunks, 0xB4/0xB5 registry reads).
 - One-time pairing listener (`dt_pair.py`): captures the console's 0x91 approval prefix.
-- The local library groups saves by profile, owner and title. It supports single-file export,
-  multi-select and game backups, import previews, recovery copies and offline snapshot checks.
+- The local library accepts files, folders and ZIPs before any console download. Imported
+  originals are kept separately from profiles and checked again before use. Choose a target
+  later for a local replacement. Downloads support per-slot and game backups, recovery and
+  offline snapshot checks.
+- The in-app file browser accepts direct paths. Shared storage access and root reading are
+  opt-in. A rooted device and explicit authorization are usually required to browse `/data/`.
+  Exports only create new files with ordinary app permissions.
 
 Not ported: the read-only FTP front-end (`dt_ftp_server.py`) and the on-console oracle
 payload deployer (the ELF binary in `poc/ncdt_oracle/` is used as-is by the desktop app;
@@ -90,3 +95,5 @@ android/
 
 App storage: `files/profiles/<console-host-id>/{metadata.db, manifest.json, <entryId>/…}`,
 mirroring the desktop `dt_downloads` layout, so profiles can be copied between devices.
+Private imports live in `no_backup/save-imports/<batch-id>/`. Export them before clearing
+app data or uninstalling. Temporary ZIP expansions are discarded after review.

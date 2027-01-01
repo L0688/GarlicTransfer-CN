@@ -6,6 +6,7 @@ import com.garlictransfer.core.metadata.Metadata
 import com.garlictransfer.core.metadata.parseEntryManifest
 import com.garlictransfer.core.metadata.parseJsonObjectFile
 import com.garlictransfer.core.util.hexToBytes
+import com.garlictransfer.core.util.toHex
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,13 +14,15 @@ import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
 
 /**
- * Streams system picker input into a private, short-lived directory. Never writes
- * to the library. Path components are checked for both SAF and ZIP inputs.
+ * Stages originals and ZIP expansions separately. Only the originals can be
+ * published to the import library. Closing an inbox always discards its scratch data.
  */
 class SaveInbox(
     cache: File,
@@ -28,12 +31,16 @@ class SaveInbox(
     private val check: () -> Unit = {},
 ) : AutoCloseable {
     private val root = Files.createTempDirectory(cache.toPath(), "incoming-").toFile()
-    private val content = File(root, "input").apply { mkdirs() }
+    internal val bundle = File(root, "batch")
+    internal val hashes = sortedMapOf<String, String>()
+    private var content = File(bundle, "input").apply { mkdirs() }
     private val names = mutableSetOf<String>()
     private var sourceBytes = 0L
     private var unpackedBytes = 0L
     private var count = 0
     private var inspected = false
+    internal var preview: List<IncomingSave>? = null
+        private set
 
     // The staged tree is also available for a user-initiated copy of unknown or readable files.
     val originals: File get() = content
@@ -43,7 +50,9 @@ class SaveInbox(
     fun add(path: String, input: InputStream) {
         require(!inspected)
         val file = reserve(content, path, names)
-        copy(input, file, extracting = false)
+        val digest = MessageDigest.getInstance("SHA-256")
+        copy(DigestInputStream(input, digest), file, extracting = false)
+        hashes[path] = digest.digest().toHex()
     }
 
     private fun reserve(dir: File, name: String, seen: MutableSet<String>): File {
@@ -82,8 +91,18 @@ class SaveInbox(
                 if (extracting) crc.update(buffer, 0, n)
                 output.write(buffer, 0, n)
             }
+            if (!extracting) output.fd.sync()
         }
         return crc.value
+    }
+
+    /** Already verified, immutable originals. Unzip in this inbox, never in the stored batch. */
+    internal fun inspectStored(dir: File, files: Int): List<IncomingSave> {
+        require(!inspected && hashes.isEmpty())
+        if (files !in 1..maxItems) throw SaveException(SaveIssue.LIMIT)
+        content = dir
+        count = files
+        return inspect()
     }
 
     fun inspect(): List<IncomingSave> {
@@ -91,6 +110,7 @@ class SaveInbox(
         inspected = true
         val result = inspectTree(content, nested = false)
         if (result.isEmpty()) throw DtException("No save files found")
+        preview = result
         return result
     }
 
