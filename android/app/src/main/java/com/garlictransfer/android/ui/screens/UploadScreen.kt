@@ -187,7 +187,7 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val result = try {
                 UploadSnapshot.prepare(AndroidSqlDbFactory, Profiles.dir(context, profile), user.id, user.name,
-                    state.selectedSaves.sorted(), context.cacheDir).use {
+                    state.selectedSaves.sorted(), Profiles.scratch(context)).use {
                     context.getString(R.string.upload_snapshot_ready, state.selectedSaves.size)
                 }
             } catch (error: Exception) {

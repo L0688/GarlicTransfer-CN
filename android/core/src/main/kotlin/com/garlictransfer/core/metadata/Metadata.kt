@@ -161,6 +161,7 @@ object Metadata {
                 sha256 = (item["sha256"] as? JsonPrimitive)?.contentOrNull ?: "",
                 header = header,
                 replacementTime = (item["replacement_time"] as? JsonPrimitive)?.longOrNull,
+                downloadedSha256 = (item["downloaded_sha256"] as? JsonPrimitive)?.contentOrNull,
             )
             validatePayload(path, id, payload)
             payload

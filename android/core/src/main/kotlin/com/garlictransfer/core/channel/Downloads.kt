@@ -125,12 +125,14 @@ object Downloads {
             }
             if (!keep) continue
             Files.move(partial.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            val sha256 = digest.digest().toHex()
             files.add(
                 buildJsonObject {
                     put("path", header.path)
                     put("file", name)
                     put("size", header.size)
-                    put("sha256", digest.digest().toHex())
+                    put("sha256", sha256)
+                    put("downloaded_sha256", sha256)
                     put("header", raw.toHex())
                 },
             )
@@ -183,7 +185,7 @@ object Downloads {
                 if (!complete) continue
                 combined[dir.name] = buildJsonObject {
                     (old?.get(dir.name) as? JsonObject)?.forEach { (key, value) -> put(key, value) }
-                    entry?.forEach { (key, value) -> put(key, value) }
+                    entry.forEach { (key, value) -> put(key, value) }
                     put("files", files)
                     put("final_header", finalHeader)
                 }

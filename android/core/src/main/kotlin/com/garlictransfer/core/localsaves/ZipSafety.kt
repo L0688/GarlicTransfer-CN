@@ -1,6 +1,5 @@
 package com.garlictransfer.core.localsaves
 
-import com.garlictransfer.core.DtException
 import com.garlictransfer.core.util.leReader
 import java.io.File
 import java.io.RandomAccessFile
@@ -10,7 +9,7 @@ import java.nio.ByteBuffer
 // attributes before opening the ZIP, so a link is rejected even on older Android.
 internal fun checkZipDirectory(file: File, remaining: Int) {
     RandomAccessFile(file, "r").use { zip ->
-        fun invalid(): Nothing = throw DtException("Invalid or unsupported ZIP directory")
+        fun invalid(): Nothing = throw SaveException(SaveIssue.ARCHIVE)
         fun read(pos: Long, count: Int): ByteBuffer {
             if (pos < 0 || pos > zip.length() - count) invalid()
             zip.seek(pos)
@@ -46,10 +45,10 @@ internal fun checkZipDirectory(file: File, remaining: Int) {
             if (header.getInt(0) != 0x02014b50) invalid()
             val mode = header.u16(40) and 0xf000
             if (mode !in setOf(0, 0x4000, 0x8000) || header.u16(38) and 0x400 != 0) {
-                throw DtException("ZIP links and special files are not supported")
+                throw SaveException(SaveIssue.ARCHIVE)
             }
             if (header.u16(8) and 1 != 0 || header.u16(10) !in setOf(0, 8)) {
-                throw DtException("Only ordinary ZIP archives without a password are supported")
+                throw SaveException(SaveIssue.ARCHIVE)
             }
             offset += 46 + header.u16(28) + header.u16(30) + header.u16(32)
         }

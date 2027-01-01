@@ -37,7 +37,7 @@ internal fun File.moveTo(target: File) {
 }
 
 internal fun requireSpace(dir: File, bytes: Long) {
-    if (bytes < 0 || dir.usableSpace < bytes) throw DtException("Insufficient space for a verified backup")
+    if (bytes < 0 || dir.usableSpace < bytes) throw SaveException(SaveIssue.SPACE)
 }
 
 /** Every copy is compared against the hash shown in the preview, including unselected files. */
@@ -104,8 +104,8 @@ object SaveReplacements {
     fun previewBackup(assets: File, backup: RecoveryCopy): RestorePlan = LocalSaves.locked(assets) {
         requireBackup(assets, backup)
         val original = File(backup.directory, ORIGINAL)
-        val inputs = original.listFiles().orEmpty().filter { it.isDirectory }.flatMap { dir ->
-            val id = dir.name.toLongOrNull() ?: return@flatMap emptyList()
+        val ids = LocalSaves.inventory(original).filter { it.game == backup.game }.map { it.id }
+        val inputs = ids.flatMap { id ->
             val entry = LocalSaves.checked(original, id)
             entry.files.map { item ->
                 val source = payload(original, id, item.file)
@@ -132,12 +132,12 @@ object SaveReplacements {
         if (changes.isEmpty()) throw DtException("No replacements confirmed")
         if (assets.canonicalPath != plan.profile ||
             LocalSaves.inventory(assets).filter { it.game == plan.game } != plan.originals
-        ) throw DtException("The target changed after preview. Select the files again.")
+        ) throw SaveException(SaveIssue.CHANGED)
         val oldSize = plan.originals.sumOf { e -> e.files.sumOf { it.size } }
         val newSize = oldSize + changes.values.sumOf { it.after.size - it.before.size }
         val overhead = (File(assets, "manifest.json").length() +
             plan.originals.sumOf { File(assets, "${it.id}/manifest.json").length() }) * 3 + 1024 * 1024
-        if (available < oldSize + newSize + overhead) throw DtException("Insufficient space for a verified backup")
+        if (available < oldSize + newSize + overhead) throw SaveException(SaveIssue.SPACE)
 
         val txn = File(assets, PENDING)
         val previous = File(txn, ORIGINAL)
@@ -239,6 +239,8 @@ object SaveReplacements {
         if (!txn.exists()) return
         val journal = File(txn, JOURNAL)
         if (journal.exists()) {
+            // Free unswitched copies before restoring, even after an out-of-space interruption.
+            File(txn, "next").deleteRecursively()
             for ((path, existed) in parseJsonObjectFile(journal)) {
                 val parts = path.split('/')
                 if (!parts.all(::validLeaf) || parts.size > 2 || parts.size == 2 && parts[0].toLongOrNull() == null) {
@@ -246,6 +248,7 @@ object SaveReplacements {
                 }
                 val target = File(assets, path)
                 val previous = File(File(txn, ORIGINAL), path)
+                if (target.canonicalFile != File(assets.canonicalFile, path)) throw DtException("Invalid recovery target")
                 if (existed == JsonPrimitive(true)) {
                     val temp = File(txn, "restore.tmp")
                     copyVerified(previous, temp, Metadata.sha256Hex(previous))

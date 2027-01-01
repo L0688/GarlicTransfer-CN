@@ -1,5 +1,7 @@
 # GarlicTransfer for Android (Kotlin port)
 
+[中文版存档管理与离线校验指南](SAVE-LIBRARY.zh-CN.md)
+
 A native Android port of GarlicTransfer: upload and download PS5 saves to a latest-firmware
 console, without a jailbreak, from your phone.
 
@@ -26,7 +28,8 @@ The port is split into two Gradle modules:
   command channel (0x91 power flow, 0x92 echo, 0xA1, 0x93, 0x94, 0xB0-B3), data channel
   (0xA0 busy dance, 0xB2 metadata + save chunks, 0xB4/0xB5 registry reads).
 - One-time pairing listener (`dt_pair.py`): captures the console's 0x91 approval prefix.
-- Local save library: inventory, export, atomic import with manifest regeneration.
+- The local library groups saves by profile, owner and title. It supports single-file export,
+  multi-select and game backups, import previews, recovery copies and offline snapshot checks.
 
 Not ported: the read-only FTP front-end (`dt_ftp_server.py`) and the on-console oracle
 payload deployer (the ELF binary in `poc/ncdt_oracle/` is used as-is by the desktop app;
@@ -35,7 +38,7 @@ on Android you point at an already-running oracle).
 ## Requirements
 
 - JDK 17 or newer.
-- Android SDK with platform `android-34` and build-tools 34 (set `sdk.dir` in
+- Android SDK with platform `android-35` and build-tools 34 (set `sdk.dir` in
   `local.properties` or `ANDROID_HOME`).
 - A PS5 and the phone on the same local network.
 - A PPR oracle: HTOS volunteer worker key, or a jailbroken console running the oracle.

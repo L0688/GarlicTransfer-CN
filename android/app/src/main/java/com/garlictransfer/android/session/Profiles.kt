@@ -4,6 +4,19 @@ import android.content.Context
 import java.io.File
 
 object Profiles {
+    private var work: File? = null
+
+    /** A killed process cannot keep a picker or upload alive. Remove only its private scratch data. */
+    @Synchronized
+    fun scratch(context: Context): File {
+        work?.let { return it }
+        val dir = File(context.applicationContext.noBackupFilesDir, "save-staging")
+        if (dir.exists() && !dir.deleteRecursively()) throw java.io.IOException("Cannot clean temporary save files")
+        if (!dir.mkdirs()) throw java.io.IOException("Cannot create a private staging directory")
+        work = dir
+        return dir
+    }
+
     fun root(context: Context): File = File(context.applicationContext.filesDir, "profiles")
 
     fun dir(context: Context, hostId: String): File = File(root(context), hostId)

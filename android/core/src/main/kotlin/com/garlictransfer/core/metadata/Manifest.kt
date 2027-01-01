@@ -22,6 +22,8 @@ data class PayloadFile(
     var header: String,
     // Local display override only. Zero means the original transfer time no longer applies.
     var replacementTime: Long? = null,
+    // Set only when downloading. Older manifests cannot establish when the payload was last replaced.
+    val downloadedSha256: String? = null,
 )
 
 /** Per-entry manifest: files plus the terminal GFP5 header (hex). */
@@ -46,7 +48,10 @@ internal fun PayloadFile.toJsonObject(): JsonObject = JsonObject(
         "size" to JsonPrimitive(size),
         "sha256" to JsonPrimitive(sha256),
         "header" to JsonPrimitive(header),
-    ).apply { replacementTime?.let { put("replacement_time", JsonPrimitive(it)) } }
+    ).apply {
+        replacementTime?.let { put("replacement_time", JsonPrimitive(it)) }
+        downloadedSha256?.let { put("downloaded_sha256", JsonPrimitive(it)) }
+    }
 )
 
 internal fun EntryManifest.toEntryJsonObject(): JsonObject = JsonObject(
@@ -85,6 +90,7 @@ fun parseEntryManifest(entryId: Long, json: String): EntryManifest {
             sha256 = (item["sha256"] as? JsonPrimitive)?.contentOrNull ?: "",
             header = (item["header"] as? JsonPrimitive)?.contentOrNull ?: "",
             replacementTime = (item["replacement_time"] as? JsonPrimitive)?.longOrNull,
+            downloadedSha256 = (item["downloaded_sha256"] as? JsonPrimitive)?.contentOrNull,
         )
     }.toMutableList()
     return EntryManifest(entryId, files, finalHeader)

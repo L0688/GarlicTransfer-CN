@@ -371,6 +371,8 @@ class ChannelDownloadTest {
         val entry = root.getValue("55").jsonObject
         assertEquals(finalHeader.toHex(), entry.getValue("final_header").jsonPrimitive.content)
         assertEquals(1, entry.getValue("files").jsonArray.size)
+        val stored = entry.getValue("files").jsonArray.single().jsonObject
+        assertEquals(sha256(payload), stored.getValue("downloaded_sha256").jsonPrimitive.content)
 
         assertTrue(File(tempDir, "55/save0.bin").delete())
         assertEquals(emptySet<Long>(), Downloads.indexDownloadedManifests(tempDir))

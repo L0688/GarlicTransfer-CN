@@ -19,6 +19,7 @@ import com.garlictransfer.android.root.PortLease
 import com.garlictransfer.android.root.PortMode
 import com.garlictransfer.android.root.Ports
 import com.garlictransfer.android.root.RootHelper
+import com.garlictransfer.android.session.Profiles
 import com.garlictransfer.android.session.TransferLocks
 import com.garlictransfer.android.settings.AppSettings
 import com.garlictransfer.core.UploadConfig
@@ -125,7 +126,7 @@ class UploadService : Service() {
             if (!sourceMetadata.isFile) throw IllegalStateException(getString(R.string.upload_no_metadata))
             if (entryIds.isEmpty()) throw IllegalStateException(getString(R.string.upload_no_saves_selected))
             val snapshot = UploadSnapshot.prepare(
-                AndroidSqlDbFactory, profileDir, userId, userName, entryIds, cacheDir,
+                AndroidSqlDbFactory, profileDir, userId, userName, entryIds, Profiles.scratch(this),
             ) {
                 if (stopping.get()) throw java.util.concurrent.CancellationException()
             }

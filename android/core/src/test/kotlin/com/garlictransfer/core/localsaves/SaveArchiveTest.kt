@@ -93,11 +93,13 @@ class SaveArchiveTest {
         SaveInbox(root).use { inbox ->
             inbox.add("sample.zip", bytes.inputStream())
             val sources = inbox.inspect()
-            assertEquals(GTA, sources[0].title)
-            assertEquals("$GTA/${slots[3]}", sources.first().relativePath)
-            val plan = SaveReplacements.preview(assets, keys, sources, merge = true).single()
-            assertEquals(1, plan.changes.size)
-            assertEquals(slots[3], plan.changes.single().key.file)
+            assertTrue(sources.all { it.title == GTA })
+            assertEquals(setOf("$GTA/${slots[3]}", "$GTA/${slots[0]}"), sources.map { it.relativePath }.toSet())
+            for (order in listOf(sources, sources.reversed())) {
+                val plan = SaveReplacements.preview(assets, keys, order, merge = true).single()
+                assertEquals(1, plan.changes.size)
+                assertEquals(slots[3], plan.changes.single().key.file)
+            }
         }
     }
 
@@ -163,6 +165,40 @@ class SaveArchiveTest {
         SaveInbox(root).use { inbox ->
             inbox.add("sce_sys/param.sfo", sfo().inputStream())
             assertEquals(SaveFormat.INCOMPLETE, inbox.inspect().single().format)
+        }
+    }
+
+    @Test fun `desktop Python and Android ZIPs restore one another without changing payloads`() {
+        val project = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }.firstOrNull {
+            File(it, "poc/dt_export_zip.py").isFile
+        }
+        org.junit.jupiter.api.Assumptions.assumeTrue(project != null, "Desktop source is not in this checkout")
+        val export = SaveExports.export(assets, keys, catalog, File(root, "android"), true)
+        val zip = File(export.folder, "$GTA-15.zip")
+        val unpacked = File(root, "unpacked")
+        val desktop = File(root, "desktop.zip")
+        val script = """
+            import sys
+            from poc.dt_export_zip import extract_for_upload, export_entry
+            android, unpacked, library, desktop = sys.argv[1:]
+            assert extract_for_upload(android, unpacked) == "PPSA01547"
+            assert export_entry(library, 15, desktop)[-1] == 18
+        """.trimIndent()
+        val process = try {
+            ProcessBuilder("python3", "-B", "-c", script, zip.path, unpacked.path, assets.path, desktop.path)
+                .directory(project).redirectErrorStream(true).start()
+        } catch (missing: java.io.IOException) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "Python 3 is unavailable")
+            return
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        assertEquals(0, process.waitFor(), output)
+        slots.forEachIndexed { index, name -> assertArrayEquals(image(index), File(unpacked, name).readBytes()) }
+        SaveInbox(root).use { inbox ->
+            desktop.inputStream().use { inbox.add(desktop.name, it) }
+            val imported = inbox.inspect()
+            assertEquals(18, imported.size)
+            imported.forEach { assertEquals(sha256Hex(image(slots.indexOf(it.filename))), it.sha256) }
         }
     }
 }

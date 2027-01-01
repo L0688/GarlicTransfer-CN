@@ -5,6 +5,7 @@ import com.garlictransfer.core.EntryKind
 import com.garlictransfer.core.SaveEntry
 import com.garlictransfer.core.metadata.EntryManifest
 import com.garlictransfer.core.metadata.Metadata
+import com.garlictransfer.core.metadata.parseEntryManifest
 import com.garlictransfer.core.metadata.parseJsonObjectFile
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -55,8 +56,11 @@ internal fun validLeaf(name: String) = name.isNotBlank() && name != "." && name 
     name.toByteArray().size <= 255
 
 internal fun payload(assets: File, id: Long, name: String): File {
-    if (!validLeaf(name) || name.equals("manifest.json", true)) throw DtException("Invalid payload name: $name")
+    if (!validLeaf(name) || name.equals("manifest.json", true) || name.equals("metadata.db", true)) throw DtException("Invalid payload name: $name")
     val file = File(assets, "$id/$name").takeIf { it.isFile } ?: File(assets, name)
+    if (Files.isSymbolicLink(File(assets, id.toString()).toPath()) || Files.isSymbolicLink(file.toPath())) {
+        throw DtException("Missing or linked payload: $name")
+    }
     if (!file.isFile || file.canonicalFile != File(assets.canonicalFile, file.relativeTo(assets).path)) {
         throw DtException("Missing or linked payload: $name")
     }
@@ -80,9 +84,9 @@ object LocalSaves {
             runCatching { parseJsonObjectFile(it) }.getOrNull()
         }
         val ids = sortedSetOf<Long>()
-        root?.keys?.mapNotNullTo(ids) { it.toLongOrNull() }
+        root?.keys?.mapNotNullTo(ids) { key -> key.toLongOrNull()?.takeIf { it >= 0 } }
         assets.listFiles()?.forEach { child ->
-            if (child.isDirectory && !Files.isSymbolicLink(child.toPath()) && File(child, "manifest.json").isFile) {
+            if (child.name.all(Char::isDigit) && child.isDirectory && !Files.isSymbolicLink(child.toPath()) && File(child, "manifest.json").isFile) {
                 child.name.toLongOrNull()?.let { ids.add(it) }
             }
         }
@@ -122,6 +126,12 @@ object LocalSaves {
     internal fun checked(assets: File, id: Long, raw: JsonObject? = null): EntryManifest {
         val doc = raw ?: entryObject(assets, id, File(assets, "manifest.json").takeIf { it.exists() }?.let(::parseJsonObjectFile))
         val recorded = doc["files"] as? JsonArray ?: throw DtException("Missing payload list for $id")
+        val local = File(assets, "$id/manifest.json")
+        if (local.isFile && File(assets, "manifest.json").isFile) {
+            val detail = parseEntryManifest(id, local.readText())
+            val index = parseEntryManifest(id, doc.toString())
+            if (detail != index) throw DtException("The two manifests disagree for entry $id")
+        }
         val names = hashSetOf<String>()
         var game: Game? = null
         for (record in recorded) {

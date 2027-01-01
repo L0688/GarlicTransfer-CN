@@ -9,7 +9,7 @@ import java.io.RandomAccessFile
 
 enum class SaveFormat { ENCRYPTED, READABLE, UNKNOWN, INCOMPLETE }
 enum class SlotKind { MANUAL, AUTO, PLAYER, SETTINGS }
-enum class TimeSource { TRANSFER, BACKUP, GAME }
+enum class TimeSource { CONSOLE, TRANSFER, BACKUP, GAME }
 
 data class SaveTime(val seconds: Long, val source: TimeSource)
 
@@ -18,8 +18,8 @@ internal fun PayloadFile.displayTime(): SaveTime? {
         return if (it in 1577836800L..4102444799L) SaveTime(it, TimeSource.BACKUP) else null
     }
     val raw = runCatching { Gfp5.parse(header.hexToBytes()) }.getOrNull() ?: return null
-    return raw.modifiedSeconds?.takeIf { raw.path == path && raw.size == size }
-        ?.let { SaveTime(it, TimeSource.TRANSFER) }
+    val source = if (downloadedSha256 == sha256 && sha256.length == 64) TimeSource.CONSOLE else TimeSource.TRANSFER
+    return raw.modifiedSeconds?.takeIf { raw.path == path && raw.size == size }?.let { SaveTime(it, source) }
 }
 
 data class SaveInfo(val subtitle: String?, val seconds: Long?, val titleId: String?) {

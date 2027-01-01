@@ -20,6 +20,8 @@ import com.garlictransfer.core.localsaves.LocalFile
 import com.garlictransfer.core.localsaves.LocalSaves
 import com.garlictransfer.core.localsaves.RecoveryCopy
 import com.garlictransfer.core.localsaves.RestorePlan
+import com.garlictransfer.core.localsaves.SaveException
+import com.garlictransfer.core.localsaves.SaveIssue
 import com.garlictransfer.core.localsaves.SaveExports
 import com.garlictransfer.core.localsaves.SaveInbox
 import com.garlictransfer.core.localsaves.SaveKey
@@ -70,6 +72,25 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     @Synchronized
     private fun update(change: (LibraryUiState) -> LibraryUiState) { ui = change(ui) }
 
+    private fun explain(error: Exception): String {
+        if (error !is SaveException) return error.message ?: error.javaClass.simpleName
+        val label = when (error.issue) {
+            SaveIssue.PROFILE -> R.string.library_issue_profile
+            SaveIssue.MISSING -> R.string.library_issue_missing
+            SaveIssue.FORMAT -> R.string.library_issue_format
+            SaveIssue.IDENTITY -> R.string.library_issue_identity
+            SaveIssue.MATCH -> R.string.library_issue_match
+            SaveIssue.DUPLICATE -> R.string.library_issue_duplicate
+            SaveIssue.UNCHANGED -> R.string.library_issue_unchanged
+            SaveIssue.CHANGED -> R.string.library_issue_changed
+            SaveIssue.SPACE -> R.string.library_issue_space
+            SaveIssue.DAMAGED -> R.string.library_issue_damaged
+            SaveIssue.ARCHIVE -> R.string.library_issue_archive
+            SaveIssue.LIMIT -> R.string.library_issue_limit
+        }
+        return listOf(context.getString(label), error.detail).filter { it.isNotBlank() }.joinToString("\n")
+    }
+
     private fun launchIo(block: (check: () -> Unit) -> Unit) {
         if (ui.busy) return
         update { it.copy(busy = true, result = null) }
@@ -79,7 +100,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             } catch (_: CancellationException) {
                 update { it.copy(result = context.getString(R.string.library_cancelled)) }
             } catch (failure: Exception) {
-                update { it.copy(result = context.getString(R.string.library_error, failure.message ?: failure.javaClass.simpleName)) }
+                update { it.copy(result = context.getString(R.string.library_error, explain(failure))) }
             } finally {
                 update { it.copy(busy = false) }
             }
@@ -106,6 +127,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun load() {
+        Profiles.scratch(context)
         val profiles = Profiles.available(context)
         val profile = ui.profile?.takeIf { it in profiles } ?: profiles.firstOrNull()
         var catalog = emptyList<SaveEntry>()
@@ -163,7 +185,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val profile = ui.profile
         launchIo { check ->
             val documents = SaveDocuments(context, check)
-            val staging = SaveInbox(context.cacheDir, check = check)
+            val staging = SaveInbox(Profiles.scratch(context), check = check)
             try {
                 if (tree == null) documents.documents(staging, files) else documents.folder(staging, tree)
                 val sources = staging.inspect()
@@ -177,7 +199,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     }
                     LibraryReview(sources, plans)
                 } catch (failure: Exception) {
-                    LibraryReview(sources, emptyList(), failure.message ?: context.getString(R.string.library_import_failed))
+                    LibraryReview(sources, emptyList(), explain(failure))
                 }
                 check()
                 inbox = staging
@@ -223,7 +245,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 messages += "$label\n" + context.getString(R.string.library_cancelled)
                 break
             } catch (e: Exception) {
-                messages += "$label\n" + context.getString(R.string.library_error, e.message ?: e.javaClass.simpleName)
+                messages += "$label\n" + context.getString(R.string.library_error, explain(e))
             }
         }
         update { it.copy(result = messages.joinToString("\n\n")) }
@@ -257,7 +279,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val state = ui
         launchIo { check ->
             val documents = SaveDocuments(context, check)
-            val temporary = Files.createTempDirectory(context.cacheDir.toPath(), "export-").toFile()
+            val temporary = Files.createTempDirectory(Profiles.scratch(context).toPath(), "export-").toFile()
             try {
                 when (target.mode) {
                     OutputMode.COPY -> {

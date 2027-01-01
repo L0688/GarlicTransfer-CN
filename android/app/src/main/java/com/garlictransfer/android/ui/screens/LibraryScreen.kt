@@ -391,6 +391,7 @@ private fun timeText(value: SaveTime?): String {
     if (value == null) return stringResource(R.string.library_date_unknown)
     val label = when (value.source) {
         TimeSource.GAME -> R.string.library_game_date
+        TimeSource.CONSOLE -> R.string.library_console_date
         TimeSource.TRANSFER -> R.string.library_header_date
         TimeSource.BACKUP -> R.string.library_backup_date
     }

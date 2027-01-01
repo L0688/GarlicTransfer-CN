@@ -286,6 +286,7 @@
     <string name="library_incomplete">不完整或损坏</string>
     <string name="library_date_unknown">日期未知</string>
     <string name="library_game_date">游戏元数据时间 · %1$s</string>
+    <string name="library_console_date">主机写入时间 · %1$s</string>
     <string name="library_header_date">原传输头时间 · %1$s</string>
     <string name="library_backup_date">备份来源时间 · %1$s</string>
     <string name="library_review">核对存档</string>
@@ -308,4 +309,16 @@
     <string name="upload_import_local">去存档库导入</string>
     <string name="upload_import_hint">先在存档库选择对应游戏或槽位并合并文件，再返回此处校验完整条目。</string>
     <string name="upload_snapshot_check">校验离线回传快照</string>
+    <string name="library_issue_profile">备份来自其他主机档案。</string>
+    <string name="library_issue_missing">缺少选中的文件或条目不完整，请完整下载后核对所选内容。</string>
+    <string name="library_issue_format">可读工作目录或不支持的文件不能作为主机存档镜像替换。</string>
+    <string name="library_issue_identity">来源缺少用户或游戏信息，请一次只选择一个用户的一个游戏。</string>
+    <string name="library_issue_match">请核对用户、游戏、条目和相对路径。每个文件必须有唯一匹配项。</string>
+    <string name="library_issue_duplicate">多个来源指向同一文件，请只保留一份。</string>
+    <string name="library_issue_unchanged">所选文件的内容完全相同，无需替换。</string>
+    <string name="library_issue_changed">文件在预览后发生变化，请重新核对当前版本。</string>
+    <string name="library_issue_space">空间不足，请为暂存文件及恢复副本腾出空间。</string>
+    <string name="library_issue_damaged">备份不完整或校验未通过，请检查原备份。</string>
+    <string name="library_issue_archive">请使用普通 ZIP，移除密码、嵌套压缩包、链接和重复路径。</string>
+    <string name="library_issue_limit">选择的内容不能超过 8 GiB、4096 个项目和 16 层目录。</string>
 </resources>

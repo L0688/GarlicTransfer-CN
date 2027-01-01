@@ -4,6 +4,12 @@ import com.garlictransfer.core.DtException
 import com.garlictransfer.core.metadata.Metadata
 import java.io.File
 
+enum class SaveIssue { PROFILE, MISSING, FORMAT, IDENTITY, MATCH, DUPLICATE, UNCHANGED, CHANGED, SPACE, DAMAGED, ARCHIVE, LIMIT }
+
+class SaveException(val issue: SaveIssue, val detail: String = "") : DtException(
+    issue.name.lowercase() + if (detail.isBlank()) "" else " · $detail"
+)
+
 /** An isolated input. Identity fields are populated only when the input carries that information. */
 data class IncomingSave internal constructor(
     val source: File,
@@ -41,6 +47,19 @@ data class RestorePlan internal constructor(
     val includesProtected get() = changes.any { it.before.isProtected }
 }
 
+/** A console path or a title folder is authoritative. Do not flatten subdirectories into another slot. */
+private fun IncomingSave.matchesPath(game: Game, key: SaveKey, current: LocalFile, manual: Boolean): Boolean {
+    if (consolePath != null) return consolePath == current.path
+    if (manual) return true
+    if (filename != key.file) return false
+    val local = current.path.removePrefix("/").split('/').drop(5)
+    val parts = relativePath.split('/')
+    val titleAt = parts.indexOfFirst { it.equals(game.title, true) }
+    val inside = if (titleAt >= 0) parts.drop(titleAt + 1) else parts
+    val relative = if (inside.firstOrNull() == "payload") inside.drop(1) else inside
+    return relative == local
+}
+
 /** Match complete identities, never ZIP order. Missing selected targets are conflicts in selection mode. */
 internal fun planReplacements(
     assets: File,
@@ -54,43 +73,43 @@ internal fun planReplacements(
     val games = inventory.filter { entry -> entry.keys.any { it in targets } }.map { it.game }.distinct()
     val all = inventory.filter { it.game in games }
     val files = all.flatMap { entry -> entry.files.map { SaveKey(entry.id, it.file) to (entry.game to it) } }.toMap()
-    if (all.any { !it.complete } || !files.keys.containsAll(targets)) throw DtException("Incomplete or missing save entry")
+    if (all.any { !it.complete } || !files.keys.containsAll(targets)) throw SaveException(SaveIssue.MISSING)
     val matched = hashSetOf<SaveKey>()
     val changes = mutableListOf<Replacement>()
     for (input in inputs) {
         if (input.originProfile != null && input.originProfile != profileKey(assets)) {
-            throw DtException("Backup belongs to a different console profile")
+            throw SaveException(SaveIssue.PROFILE)
         }
         if (input.size <= 0 || input.readable != null ||
             input.format in setOf(SaveFormat.READABLE, SaveFormat.INCOMPLETE)
-        ) throw DtException("A readable workspace or incomplete file cannot replace a console image: ${input.relativePath}")
+        ) throw SaveException(SaveIssue.FORMAT, input.relativePath)
         if (games.size > 1 && (input.title == null || input.owner == null)) {
-            throw DtException("Select one user and game for files without backup identity")
+            throw SaveException(SaveIssue.IDENTITY)
         }
         val candidates = files.filter { (key, pair) ->
             val (game, file) = pair
-            (manual && key in targets || !manual && input.filename == key.file) &&
+            (!manual || key in targets) &&
                 (input.title == null || game.title == input.title) &&
                 (input.owner == null || game.owner == input.owner) &&
                 (input.entryId == null || input.entryId == key.entryId) &&
-                (input.consolePath == null || input.consolePath == file.path)
+                input.matchesPath(game, key, file, manual)
         }.keys
         val key = candidates.singleOrNull()
-            ?: throw DtException("No unique matching user, game, entry and path: ${input.relativePath}")
-        if (!matched.add(key)) throw DtException("Duplicate replacement: ${key.file}")
+            ?: throw SaveException(SaveIssue.MATCH, input.relativePath)
+        if (!matched.add(key)) throw SaveException(SaveIssue.DUPLICATE, key.file)
         if (key !in targets) continue
         val original = files.getValue(key).second
         if (input.format != SaveFormat.ENCRYPTED &&
             !(input.format == SaveFormat.UNKNOWN && original.format == SaveFormat.UNKNOWN &&
                 (manual || input.consolePath != null))
-        ) throw DtException("Unrecognized image: ${input.relativePath}")
-        if (original.format == SaveFormat.READABLE) throw DtException("Incompatible target: ${key.file}")
+        ) throw SaveException(SaveIssue.FORMAT, input.relativePath)
+        if (original.format == SaveFormat.READABLE) throw SaveException(SaveIssue.FORMAT, key.file)
         if (input.sha256 != original.sha256) changes += Replacement(key, original, input)
     }
     if (!merge && !matched.containsAll(targets)) {
-        throw DtException("Missing selected files: ${(targets - matched).joinToString { it.file }}")
+        throw SaveException(SaveIssue.MISSING, (targets - matched).take(8).joinToString { it.file })
     }
-    if (changes.isEmpty()) throw DtException("No changed files in this selection")
+    if (changes.isEmpty()) throw SaveException(SaveIssue.UNCHANGED)
     return changes.groupBy { files.getValue(it.key).first }.map { (game, group) ->
         RestorePlan(assets.canonicalPath, game, all.filter { it.game == game }, group)
     }

@@ -287,6 +287,7 @@
     <string name="library_incomplete">Incomplete or damaged</string>
     <string name="library_date_unknown">Date unknown</string>
     <string name="library_game_date">Game metadata · %1$s</string>
+    <string name="library_console_date">Console write time · %1$s</string>
     <string name="library_header_date">Original console header · %1$s</string>
     <string name="library_backup_date">Backup source time · %1$s</string>
     <string name="library_review">Review files</string>
@@ -309,4 +310,16 @@
     <string name="upload_import_local">Import in Library</string>
     <string name="upload_import_hint">Select the matching game or slots in Library, merge your files and return here to check the complete entries.</string>
     <string name="upload_snapshot_check">Verify offline snapshot</string>
+    <string name="library_issue_profile">The backup belongs to another console profile.</string>
+    <string name="library_issue_missing">Some selected files are missing or incomplete. Download the complete save and check the selection.</string>
+    <string name="library_issue_format">A readable workspace or unsupported file cannot be used as a console image.</string>
+    <string name="library_issue_identity">Select one user and game for files without backup identity.</string>
+    <string name="library_issue_match">Check the user, game, entry and path. Each input must have one match.</string>
+    <string name="library_issue_duplicate">Two inputs match the same file. Keep only one copy.</string>
+    <string name="library_issue_unchanged">The selected files are already identical.</string>
+    <string name="library_issue_changed">Files changed since the preview. Review the current versions again.</string>
+    <string name="library_issue_space">Free up space for staging and a recovery copy before trying again.</string>
+    <string name="library_issue_damaged">The backup is incomplete or failed verification. Check the original copy.</string>
+    <string name="library_issue_archive">Use a regular ZIP with no password, nested archives, links or duplicate paths.</string>
+    <string name="library_issue_limit">Limit the selection to 8 GiB, 4096 items and 16 levels of folders.</string>
 </resources>

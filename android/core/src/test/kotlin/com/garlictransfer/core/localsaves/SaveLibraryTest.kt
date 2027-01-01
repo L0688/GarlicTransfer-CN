@@ -1,8 +1,6 @@
 package com.garlictransfer.core.localsaves
 
 import com.garlictransfer.core.DtException
-import com.garlictransfer.core.EntryKind
-import com.garlictransfer.core.SaveEntry
 import com.garlictransfer.core.gfp5.Gfp5
 import com.garlictransfer.core.metadata.EntryManifest
 import com.garlictransfer.core.metadata.PayloadFile
@@ -55,7 +53,6 @@ internal fun fixture(dir: File, id: Long = 15, names: List<String> = slots, titl
 class SaveLibraryTest {
     @TempDir lateinit var root: File
     private val assets by lazy { fixture(File(root, "test-console")) }
-    private val catalog = listOf(SaveEntry(15, GTA, EntryKind.SAVE, OWNER, slots.size * 4096L, true))
     private val game = Game(OWNER, GTA)
     private val keys = slots.map { SaveKey(15, it) }.toSet()
     private val key = SaveKey(15, slots[3])
@@ -72,6 +69,11 @@ class SaveLibraryTest {
         assertEquals(SaveTime(SECONDS + 3, TimeSource.TRANSFER), entry.files[3].time)
         assertNull(SaveInfo.slot("PPSA11111", slots[0]))
         assertNull(SaveInfo.slot(GTA, "sdimg_SAVEDATASARC0015"))
+        val item = LocalSaves.checked(assets, 15).files[3]
+        assertEquals(TimeSource.TRANSFER, item.displayTime()?.source)
+        val fresh = item.copy(downloadedSha256 = item.sha256)
+        assertEquals(TimeSource.CONSOLE, fresh.displayTime()?.source)
+        assertNull(fresh.copy(replacementTime = 0).displayTime())
         val raw = Gfp5.build(15, 42, "file")
         for (bad in listOf(-1L, 0L, 1577836799L, 4102444800L, Long.MAX_VALUE)) {
             leReader(raw).putLong(0xD0, bad)
@@ -122,7 +124,8 @@ class SaveLibraryTest {
         val original = hashes()
         val incoming = input(3)
         for (bad in listOf(incoming.copy(title = "PPSA99999"), incoming.copy(owner = "12345678"),
-            incoming.copy(entryId = 2), incoming.copy(consolePath = "/other"), incoming.copy(originProfile = "other"))) {
+            incoming.copy(entryId = 2), incoming.copy(consolePath = "/other"), incoming.copy(originProfile = "other"),
+            incoming.copy(relativePath = "$GTA/another/${incoming.filename}"))) {
             assertThrows(DtException::class.java) { SaveReplacements.preview(assets, setOf(key), listOf(bad)) }
         }
         assertThrows(DtException::class.java) { SaveReplacements.preview(assets, setOf(key), listOf(incoming, incoming)) }
@@ -176,6 +179,29 @@ class SaveLibraryTest {
         val copies = SaveReplacements.backups(assets, game)
         assertEquals(4, copies.size)
         assertEquals(1, copies.count { it.pinned })
+    }
+
+    @Test fun `a stale detail manifest blocks writes even when the root is intact`() {
+        val local = File(assets, "15/manifest.json")
+        local.writeText(local.readText().replace(slots[4], "wrong"))
+        assertFalse(LocalSaves.inventory(assets).single().complete)
+        assertThrows(DtException::class.java) { SaveReplacements.preview(assets, setOf(key), listOf(input(3))) }
+        assertArrayEquals(image(3), File(assets, "15/${key.file}").readBytes())
+    }
+
+    @Test fun `one commit can replace two entries while leaving a different owner untouched`() {
+        fixture(assets, 19, listOf("second-slot"))
+        fixture(assets, 20, listOf("different-owner"), user = "11223344")
+        val second = IncomingSave.raw(File(root, "second-slot").apply { writeBytes(image(45)) })
+        val plan = SaveReplacements.preview(assets, setOf(key, SaveKey(19, "second-slot")), listOf(input(3), second)).single()
+        assertEquals(2, plan.originals.size)
+        val backup = SaveReplacements.commit(assets, plan)
+        assertArrayEquals(image(45), File(assets, "19/second-slot").readBytes())
+        assertArrayEquals(image(0), File(assets, "20/different-owner").readBytes())
+        val revert = SaveReplacements.previewBackup(assets, backup)
+        SaveReplacements.commit(assets, revert)
+        assertArrayEquals(image(0), File(assets, "19/second-slot").readBytes())
+        assertArrayEquals(image(3), File(assets, "15/${key.file}").readBytes())
     }
 
     @Test fun `missing image and same size corruption are isolated from other games`() {
