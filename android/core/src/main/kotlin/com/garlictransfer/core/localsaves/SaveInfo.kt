@@ -4,6 +4,7 @@ import com.garlictransfer.core.gfp5.Gfp5
 import com.garlictransfer.core.metadata.PayloadFile
 import com.garlictransfer.core.util.hexToBytes
 import com.garlictransfer.core.util.leReader
+import com.garlictransfer.core.util.toHex
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -22,7 +23,11 @@ internal fun PayloadFile.displayTime(): SaveTime? {
     return raw.modifiedSeconds?.takeIf { raw.path == path && raw.size == size }?.let { SaveTime(it, source) }
 }
 
-data class SaveInfo(val subtitle: String?, val seconds: Long?, val titleId: String?) {
+data class SaveInfo(
+    val subtitle: String?, val seconds: Long?, val titleId: String?,
+    /** Kept in SFO byte order for a same-account job. Never guess it from a local console user ID. */
+    internal val accountInFile: String? = null,
+) {
     companion object {
         private val manual = Regex("sdimg_SAVEDATASARC00(?:0[0-9]|1[0-4])")
 
@@ -55,7 +60,7 @@ data class SaveInfo(val subtitle: String?, val seconds: Long?, val titleId: Stri
             return SaveFormat.UNKNOWN
         }
 
-        /** Read only the display fields from an already accessible PSF directory. */
+        /** Read metadata from an already accessible PSF directory. */
         fun readSfo(file: File): SaveInfo? {
             if (!file.isFile || file.length() !in 20L..1048576L) return null
             val bytes = file.readBytes()
@@ -74,19 +79,24 @@ data class SaveInfo(val subtitle: String?, val seconds: Long?, val titleId: Stri
             var subtitle: String? = null
             var seconds: Long? = null
             var title: String? = null
+            var account: String? = null
+            val fields = mutableSetOf<String>()
             repeat(count) { i ->
                 val index = 20 + 16 * i
                 val key = keys + (data.getShort(index).toInt() and 0xffff)
                 val length = data.getInt(index + 4)
                 val start = values + data.getInt(index + 12)
                 if (key !in keys until values || start !in values..bytes.size || length !in 0..(bytes.size - start)) return null
-                when (text(key, minOf(key + 64, values))) {
+                val name = text(key, minOf(key + 64, values))
+                if (!fields.add(name)) return null
+                when (name) {
+                    "ACCOUNT_ID" -> if (length == 8) account = bytes.copyOfRange(start, start + 8).toHex()
                     "SUBTITLE" -> subtitle = text(start, start + length).ifBlank { null }
                     "TITLE_ID" -> title = text(start, start + length).ifBlank { null }
                     "PARAMS" -> if (length >= 0x70) seconds = data.getLong(start + 0x68).takeIf { it in 1577836800L..4102444799L }
                 }
             }
-            return SaveInfo(subtitle, seconds, title).takeIf { subtitle != null || seconds != null || title != null }
+            return SaveInfo(subtitle, seconds, title, account).takeIf { subtitle != null || seconds != null || title != null }
         }
     }
 }

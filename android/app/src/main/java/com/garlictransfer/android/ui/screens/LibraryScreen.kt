@@ -76,6 +76,7 @@ fun LibraryScreen(vm: LibraryViewModel = viewModel()) {
     LaunchedEffect(Unit) { vm.refresh() }
 
     // Keep the reader bound while staging a selection. A successful preview closes the browser.
+    var source by remember { mutableStateOf<InputTarget?>(null) }
     var input by remember(ui.review) { mutableStateOf<InputTarget?>(null) }
     var output by remember { mutableStateOf<OutputTarget?>(null) }
     var removing by remember { mutableStateOf<ImportedSave?>(null) }
@@ -102,9 +103,12 @@ fun LibraryScreen(vm: LibraryViewModel = viewModel()) {
                         Button(onClick = { exporting = ui.selection }, modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.library_batch_export))
                         }
-                        OutlinedButton(onClick = { input = InputTarget(ui.selection) }, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = { source = InputTarget(ui.selection, single = ui.selection.size == 1) }, modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.library_batch_replace))
                         }
+                    }
+                    TextButton(onClick = { vm.openDownloaded(ui.selection) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.saves_process_selection))
                     }
                 }
             }
@@ -153,7 +157,7 @@ fun LibraryScreen(vm: LibraryViewModel = viewModel()) {
                         onOpen = { vm.toggle(game) },
                         onSelect = { vm.select(keys) },
                         onExport = { exporting = keys },
-                        onMerge = { input = InputTarget(keys, merge = true) },
+                        onMerge = { source = InputTarget(keys, merge = true) },
                         onBackups = if (backups.isEmpty()) null else ({ history = game }),
                     )
                 }
@@ -167,7 +171,8 @@ fun LibraryScreen(vm: LibraryViewModel = viewModel()) {
                             onSelect = { vm.select(setOf(key)) },
                             onNote = { editing = key },
                             onExport = { startOutput(setOf(key), OutputMode.SINGLE) },
-                            onReplace = { input = InputTarget(setOf(key), single = true) },
+                            onReplace = { source = InputTarget(setOf(key), single = true) },
+                            onProcess = { vm.openDownloaded(setOf(key)) },
                         )
                     }
                 }
@@ -175,11 +180,17 @@ fun LibraryScreen(vm: LibraryViewModel = viewModel()) {
         }
     }
 
+    source?.let { target ->
+        ImportSourceDialog(ui.imports, dismiss = { source = null }, browse = { source = null; input = target }) {
+            source = null
+            vm.openImport(it, target)
+        }
+    }
     input?.let { target ->
         SaveFileBrowser(
-            title = stringResource(if (target.keys.isEmpty()) R.string.library_inspect else R.string.library_replace_title),
+            title = stringResource(if (!target.replacing) R.string.library_inspect else R.string.library_replace_title),
             hint = stringResource(when {
-                target.keys.isEmpty() -> R.string.library_inspect_hint
+                !target.replacing -> R.string.library_inspect_hint
                 target.single -> R.string.library_one_required
                 target.merge -> R.string.library_merge_hint
                 else -> R.string.library_selection_hint
@@ -237,7 +248,9 @@ fun LibraryScreen(vm: LibraryViewModel = viewModel()) {
             vm.previewBackup(it)
         }
     }
-    if (ui.busy) {
+    if (ui.busy && ui.processing != null) {
+        ProcessingProgressDialog(ui.processing, vm::cancel)
+    } else if (ui.busy) {
         AlertDialog(
             onDismissRequest = {},
             title = { Text(stringResource(R.string.library_working)) },
@@ -251,17 +264,28 @@ fun LibraryScreen(vm: LibraryViewModel = viewModel()) {
             text = { SelectionContainer { Text(ui.result, modifier = Modifier.verticalScroll(rememberScrollState())) } },
             confirmButton = { TextButton(onClick = vm::dismissResult) { Text(stringResource(R.string.library_close)) } },
         )
+    } else if (ui.confirmation != null) {
+        ProcessingDialog(ui.confirmation, vm::dismissProcessing, vm::confirmProcessing)
     } else if (output == null) ui.review?.let { review ->
         val sources = choosing
         if (sources != null) {
             ImportTargetDialog(ui, sources, dismiss = { choosing = null }) { target ->
                 choosing = null
-                vm.targetImport(target, sources)
+                vm.targetImport(target)
             }
+        } else if (review.plans.isNotEmpty()) {
+            ReplacementDialog(review, if (review.inputs.isEmpty()) vm::dismissReview else vm::backToInputs, vm::commit)
         } else {
-            ReviewDialog(review, ui.entries.groupBy { it.game }.values.any { game -> game.all { it.complete } }, vm::dismissReview, vm::commit, vm::importReview,
-                copy = { output = OutputTarget(emptySet(), OutputMode.COPY, review.batch) },
-                choose = { choosing = it })
+            ImportReviewDialog(
+                review, vm, hasTargets = ui.entries.groupBy { it.game }.values.any { game -> game.all { it.complete } },
+                export = { output = it },
+                choose = { choosing = it },
+                edit = { member ->
+                    val batch = checkNotNull(review.batch)
+                    vm.dismissReview()
+                    source = InputTarget(single = true, edit = ImportedEdit(batch, member))
+                },
+            )
         }
     }
 }
@@ -350,7 +374,7 @@ private fun GameCard(
 @Composable
 private fun SaveCard(
     file: LocalFile, note: String?, selected: Boolean, enabled: Boolean,
-    onSelect: () -> Unit, onNote: () -> Unit, onExport: () -> Unit, onReplace: () -> Unit,
+    onSelect: () -> Unit, onNote: () -> Unit, onExport: () -> Unit, onReplace: () -> Unit, onProcess: () -> Unit,
 ) {
     val label = when (file.slot) {
         SlotKind.MANUAL -> stringResource(R.string.library_manual, file.file.takeLast(4))
@@ -382,6 +406,9 @@ private fun SaveCard(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onExport) { Text(stringResource(R.string.library_export)) }
                 TextButton(onClick = onReplace) { Text(stringResource(R.string.library_replace)) }
+                if (file.format == SaveFormat.ENCRYPTED) {
+                    TextButton(onClick = onProcess) { Text(stringResource(R.string.saves_decrypt)) }
+                }
                 TextButton(onClick = onNote) { Text(stringResource(R.string.library_note)) }
             }
         }
@@ -389,12 +416,12 @@ private fun SaveCard(
 }
 
 @Composable
-private fun Caption(value: String) {
+internal fun Caption(value: String) {
     Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
-private fun CancelButton(action: () -> Unit) {
+internal fun CancelButton(action: () -> Unit) {
     TextButton(onClick = action) { Text(stringResource(R.string.cancel)) }
 }
 
@@ -416,7 +443,7 @@ private fun ChoiceDialog(
     )
 }
 
-private fun SaveFormat.label() = when (this) {
+internal fun SaveFormat.label() = when (this) {
     SaveFormat.ENCRYPTED -> R.string.library_encrypted
     SaveFormat.READABLE -> R.string.library_readable
     SaveFormat.UNKNOWN -> R.string.library_unknown
@@ -427,7 +454,7 @@ private fun date(millis: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
 
 @Composable
-private fun timeText(value: SaveTime?): String {
+internal fun timeText(value: SaveTime?): String {
     if (value == null) return stringResource(R.string.library_date_unknown)
     val label = when (value.source) {
         TimeSource.GAME -> R.string.library_game_date
@@ -470,7 +497,7 @@ private fun ImportTargetDialog(
             LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Caption(stringResource(R.string.library_profile) + " · " + ui.profile.orEmpty())
-                    Text(source?.relativePath ?: stringResource(R.string.library_selected, sources.size))
+                    Text(source?.displayPath ?: stringResource(R.string.library_selected, sources.size))
                     Caption(stringResource(R.string.library_target_hint))
                     if (ui.selection.isNotEmpty()) {
                         OutlinedButton(onClick = { choose(InputTarget(ui.selection, single = ui.selection.size == 1 && source != null)) },
@@ -512,16 +539,7 @@ private fun ImportTargetDialog(
 }
 
 @Composable
-private fun ReviewDialog(
-    review: LibraryReview, hasTargets: Boolean, dismiss: () -> Unit, replace: (Boolean) -> Unit,
-    save: () -> Unit, copy: () -> Unit, choose: (List<IncomingSave>) -> Unit,
-) {
-    val stored = review.batch != null && review.plans.isEmpty()
-    val candidates = remember(review) {
-        review.inputs.filter { it.size > 0 && it.format in setOf(SaveFormat.ENCRYPTED, SaveFormat.UNKNOWN) }
-    }
-    var selected by remember(review) { mutableStateOf(emptySet<IncomingSave>()) }
-    val canChoose = stored && hasTargets && candidates.isNotEmpty()
+private fun ReplacementDialog(review: LibraryReview, dismiss: () -> Unit, replace: (Boolean) -> Unit) {
     var includeProtected by remember(review) { mutableStateOf(false) }
     val count = review.plans.sumOf { it.selected(includeProtected).size }
     AlertDialog(
@@ -529,28 +547,7 @@ private fun ReviewDialog(
         title = { Text(stringResource(R.string.library_review)) },
         text = {
             LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item {
-                    if (review.label.isNotEmpty()) Text(review.label, style = MaterialTheme.typography.titleSmall)
-                    if (review.problem != null) {
-                        Text(stringResource(R.string.library_conflict, review.problem), color = MaterialTheme.colorScheme.error)
-                    } else if (stored) {
-                        Text(stringResource(when {
-                            !hasTargets -> R.string.library_download_later
-                            candidates.isEmpty() -> R.string.library_issue_format
-                            else -> R.string.library_stored_hint
-                        }))
-                    } else if (review.plans.isEmpty()) {
-                        Text(stringResource(R.string.library_no_target))
-                    } else {
-                        Text(stringResource(R.string.library_local_only))
-                    }
-                    if (review.inputs.any { it.format == SaveFormat.READABLE }) {
-                        Caption(stringResource(R.string.library_no_service))
-                    }
-                    if (review.plans.isEmpty()) {
-                        TextButton(onClick = copy) { Text(stringResource(R.string.library_save_copy)) }
-                    }
-                }
+                item { Text(stringResource(R.string.library_local_only)) }
                 if (review.plans.any { it.includesProtected }) {
                     item {
                         Row(Modifier.fillMaxWidth().clickable { includeProtected = !includeProtected },
@@ -577,44 +574,18 @@ private fun ReviewDialog(
                             Caption("${formatBytes(before.size)} → ${formatBytes(after.size)}")
                             Caption(timeText(before.time) + " → " + timeText(after.time))
                             Caption("SHA-256  ${before.sha256.take(12)} → ${after.sha256.take(12)}")
-                            Caption(stringResource(after.format.label()) + " · " + after.relativePath)
-                        }
-                    }
-                }
-                if (review.plans.isEmpty()) {
-                    items(review.inputs) { file ->
-                        Column {
-                            HorizontalDivider()
-                            file.readable?.subtitle?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
-                            val selectable = canChoose && file in candidates && candidates.size > 1
-                            Row(Modifier.fillMaxWidth().clickable(enabled = selectable) {
-                                selected = if (file in selected) selected - file else selected + file
-                            }, verticalAlignment = Alignment.CenterVertically) {
-                                if (selectable) Checkbox(checked = file in selected, onCheckedChange = null)
-                                Text(file.relativePath, style = MaterialTheme.typography.bodyMedium)
-                            }
-                            Caption(listOfNotNull(file.title, file.owner, file.entryId?.let { "#$it" }).joinToString(" · "))
-                            Caption(stringResource(file.format.label()) + " · " + formatBytes(file.size))
-                            Caption(timeText(file.time))
-                            Caption("SHA-256  " + file.sha256)
+                            Caption(stringResource(after.format.label()) + " · " + after.displayPath)
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            when {
-                review.plans.isNotEmpty() -> Button(onClick = { replace(includeProtected) }, enabled = count > 0) {
-                    Text(stringResource(R.string.library_replace_count, count))
-                }
-                !stored -> Button(onClick = save) { Text(stringResource(R.string.library_save_import)) }
-                canChoose -> Button(onClick = { choose(if (selected.isEmpty()) candidates else selected.toList()) }) {
-                    Text(stringResource(R.string.library_choose_target, selected.size.takeIf { it > 0 } ?: candidates.size))
-                }
-                else -> TextButton(onClick = dismiss) { Text(stringResource(R.string.library_close)) }
+            Button(onClick = { replace(includeProtected) }, enabled = count > 0) {
+                Text(stringResource(R.string.library_replace_count, count))
             }
         },
-        dismissButton = { if (!stored || canChoose) CancelButton(dismiss) },
+        dismissButton = { CancelButton(dismiss) },
     )
 }
 

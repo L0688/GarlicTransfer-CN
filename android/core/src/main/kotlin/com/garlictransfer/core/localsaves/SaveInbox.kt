@@ -55,6 +55,11 @@ class SaveInbox(
         hashes[path] = digest.digest().toHex()
     }
 
+    fun addVerified(path: String, file: IncomingSave) {
+        file.source.inputStream().use { add(path, it) }
+        if (hashes[path] != file.sha256) throw SaveException(SaveIssue.CHANGED, path)
+    }
+
     private fun reserve(dir: File, name: String, seen: MutableSet<String>): File {
         val parts = name.split('/')
         if (parts.size > 16 || parts.any { !validLeaf(it) } || name.toByteArray().size > 2048) {
@@ -138,17 +143,23 @@ class SaveInbox(
             if (remaining.keys.any { it.startsWith(base) && it !in payloads }) throw SaveException(SaveIssue.DAMAGED)
             val entry = backup(marker, manifest, payloads.mapKeys { it.key.removePrefix(base + PAYLOAD) })
             if (!nested) unpackedBytes += entry.sumOf { it.size }
-            found += entry
+            found += entry.map { it.copy(member = it.source.relativeTo(dir).invariantSeparatorsPath) }
             remaining.keys.removeAll(payloads.keys)
         }
         if (remaining.values.any { it.name == MANIFEST }) throw SaveException(SaveIssue.DAMAGED)
 
         val workspaces = remaining.filterKeys { it == "sce_sys/param.sfo" || it.endsWith("/sce_sys/param.sfo") }
             .mapKeys { it.key.removeSuffix("sce_sys/param.sfo") }
+        if (workspaces.keys.any { outer -> workspaces.keys.any { inner -> inner != outer && inner.startsWith(outer) } }) {
+            throw SaveException(SaveIssue.ARCHIVE)
+        }
         for ((base, sfo) in workspaces) {
             val info = SaveInfo.readSfo(sfo) ?: throw DtException("Incomplete or invalid param.sfo")
             val members = remaining.filterKeys { it.startsWith(base) }
             if (members.isEmpty()) throw DtException("Overlapping workspaces")
+            val imageName = members[base + "chives.json"]?.takeIf { it.length() in 2L..262144L }?.let {
+                runCatching { smallJson(it).string("encrypted_name") }.getOrNull()?.takeIf(::validLeaf)
+            }
             val complete = members.any { !it.key.startsWith(base + "sce_sys/") && it.value.length() > 0 }
             for ((path, file) in members) {
                 if (isZip(file)) throw SaveException(SaveIssue.ARCHIVE)
@@ -158,7 +169,8 @@ class SaveInbox(
                 }
                 val format = if (complete) SaveFormat.READABLE else SaveFormat.INCOMPLETE
                 found += IncomingSave(file, path, format, file.length(), Metadata.sha256Hex(file),
-                    info.titleId ?: hinted, time = info.seconds?.let { SaveTime(it, TimeSource.GAME) }, readable = info)
+                    info.titleId ?: hinted, time = info.seconds?.let { SaveTime(it, TimeSource.GAME) }, readable = info,
+                    workspace = base, imageName = imageName)
                 if (!nested) unpackedBytes += file.length()
                 remaining.remove(path)
             }
@@ -170,7 +182,7 @@ class SaveInbox(
                 val hint = titleHint(path)
                 found += expand(file).map { input ->
                     if (hint != null && input.title != null && hint != input.title) throw DtException("Conflicting ZIP title")
-                    input.copy(title = input.title ?: hint)
+                    input.copy(title = input.title ?: hint, archive = path)
                 }
             } else {
                 if (!nested) unpackedBytes += file.length()

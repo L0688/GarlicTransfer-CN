@@ -2,7 +2,9 @@ package com.garlictransfer.core.localsaves
 
 import com.garlictransfer.core.DtException
 import com.garlictransfer.core.metadata.Metadata
+import com.garlictransfer.core.util.toHex
 import java.io.File
+import java.security.MessageDigest
 
 enum class SaveIssue { PROFILE, MISSING, FORMAT, IDENTITY, MATCH, DUPLICATE, UNCHANGED, CHANGED, SPACE, DAMAGED, ARCHIVE, LIMIT }
 
@@ -24,8 +26,27 @@ data class IncomingSave internal constructor(
     val time: SaveTime? = null,
     val readable: SaveInfo? = null,
     val originProfile: String? = null,
+    val archive: String? = null,
+    val member: String = relativePath,
+    val workspace: String? = null,
+    val imageName: String? = null,
 ) {
     val filename get() = relativePath.substringAfterLast('/')
+    val displayPath get() = if (archive == null) relativePath else "$archive › $relativePath"
+    // Stable across re-opening a ZIP. Temporary extraction paths and iteration order are deliberately excluded.
+    val token: String by lazy {
+        MessageDigest.getInstance("SHA-256").digest(
+            listOf(archive.orEmpty(), member, sha256).joinToString("\u0000").toByteArray(),
+        ).toHex()
+    }
+    val canUpload get() = format == SaveFormat.ENCRYPTED && size > 0 && readable == null
+    fun protectedFor(gameId: String): Boolean {
+        val titleId = gameId.ifBlank { "PPSA01547" }
+        // A readable member can be called simply "data". Keep the protection of its original image.
+        return listOfNotNull(filename, imageName).any {
+            SaveInfo.slot(titleId, it) in setOf(SlotKind.PLAYER, SlotKind.SETTINGS)
+        }
+    }
 
     companion object {
         internal fun raw(source: File, path: String = source.name) = IncomingSave(
@@ -67,6 +88,7 @@ internal fun planReplacements(
     inputs: List<IncomingSave>,
     merge: Boolean,
     manual: Boolean = false,
+    includeUnchanged: Boolean = false,
 ): List<RestorePlan> {
     if (targets.isEmpty() || inputs.isEmpty()) throw DtException("Select saves and a non-empty input")
     val inventory = LocalSaves.inventory(assets)
@@ -104,7 +126,7 @@ internal fun planReplacements(
                 (manual || input.consolePath != null))
         ) throw SaveException(SaveIssue.FORMAT, input.relativePath)
         if (original.format == SaveFormat.READABLE) throw SaveException(SaveIssue.FORMAT, key.file)
-        if (input.sha256 != original.sha256) changes += Replacement(key, original, input)
+        if (includeUnchanged || input.sha256 != original.sha256) changes += Replacement(key, original, input)
     }
     if (!merge && !matched.containsAll(targets)) {
         throw SaveException(SaveIssue.MISSING, (targets - matched).take(8).joinToString { it.file })

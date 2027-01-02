@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.garlictransfer.android.R
 import com.garlictransfer.android.db.AndroidSqlDbFactory
 import com.garlictransfer.android.session.Profiles
+import com.garlictransfer.android.settings.AppSettings
 import com.garlictransfer.core.DtException
 import com.garlictransfer.core.SaveEntry
 import com.garlictransfer.core.localsaves.Game
@@ -23,11 +24,18 @@ import com.garlictransfer.core.localsaves.RestorePlan
 import com.garlictransfer.core.localsaves.SaveException
 import com.garlictransfer.core.localsaves.SaveIssue
 import com.garlictransfer.core.localsaves.SaveExports
-import com.garlictransfer.core.localsaves.SaveImports
 import com.garlictransfer.core.localsaves.SaveInbox
 import com.garlictransfer.core.localsaves.SaveKey
 import com.garlictransfer.core.localsaves.SaveReplacements
+import com.garlictransfer.core.localsaves.replaceImport
+import com.garlictransfer.core.localsaves.selectedFiles
+import com.garlictransfer.core.localsaves.stageDownloaded
 import com.garlictransfer.core.metadata.Metadata
+import com.garlictransfer.core.processing.GarlicSaves
+import com.garlictransfer.core.processing.ProcessingException
+import com.garlictransfer.core.processing.ProcessingIssue
+import com.garlictransfer.core.processing.SaveJob
+import com.garlictransfer.core.processing.SaveOperation
 import java.io.File
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
@@ -38,16 +46,61 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-internal data class InputTarget(val keys: Set<SaveKey>, val single: Boolean = false, val merge: Boolean = false)
-internal enum class OutputMode { SINGLE, ZIP, FOLDER, COPY }
-internal data class OutputTarget(val keys: Set<SaveKey>, val mode: OutputMode, val batch: ImportedSave? = null)
+internal fun explainSaveError(context: Context, error: Exception): String {
+    if (error is AccessDeniedException) return context.getString(R.string.browser_unavailable)
+    if (error is FileAlreadyExistsException) return context.getString(R.string.library_exists, error.file)
+    if (error is ProcessingException) return error.localized(context)
+    if (error !is SaveException) return error.message ?: error.javaClass.simpleName
+    val label = when (error.issue) {
+        SaveIssue.PROFILE -> R.string.library_issue_profile
+        SaveIssue.MISSING -> R.string.library_issue_missing
+        SaveIssue.FORMAT -> R.string.library_issue_format
+        SaveIssue.IDENTITY -> R.string.library_issue_identity
+        SaveIssue.MATCH -> R.string.library_issue_match
+        SaveIssue.DUPLICATE -> R.string.library_issue_duplicate
+        SaveIssue.UNCHANGED -> R.string.library_issue_unchanged
+        SaveIssue.CHANGED -> R.string.library_issue_changed
+        SaveIssue.SPACE -> R.string.library_issue_space
+        SaveIssue.DAMAGED -> R.string.library_issue_damaged
+        SaveIssue.ARCHIVE -> R.string.library_issue_archive
+        SaveIssue.LIMIT -> R.string.library_issue_limit
+    }
+    return listOf(context.getString(label), error.detail).filter { it.isNotBlank() }.joinToString("\n")
+}
+
+internal data class ImportedEdit(val batch: ImportedSave, val before: IncomingSave)
+internal data class InputTarget(
+    val keys: Set<SaveKey> = emptySet(),
+    val single: Boolean = false,
+    val merge: Boolean = false,
+    val edit: ImportedEdit? = null,
+) {
+    val replacing get() = edit != null || keys.isNotEmpty()
+}
+internal enum class OutputMode { SINGLE, ZIP, FOLDER, COPY, MEMBERS }
+internal data class OutputTarget(
+    val keys: Set<SaveKey>, val mode: OutputMode, val batch: ImportedSave? = null,
+    val members: List<IncomingSave> = emptyList(),
+)
 internal data class LibraryReview(
     val inputs: List<IncomingSave>,
-    val plans: List<RestorePlan>,
-    val problem: String? = null,
+    val plans: List<RestorePlan> = emptyList(),
     val label: String = "",
     val batch: ImportedSave? = null,
-)
+    val target: InputTarget? = null,
+    val downloaded: Boolean = false,
+    val selected: Set<String> = when {
+        downloaded || inputs.size == 1 -> inputs.map { it.token }.toSet()
+        else -> emptySet()
+    },
+) {
+    val picked get() = inputs.filter { it.token in selected }
+    fun toggle(file: IncomingSave) = copy(selected = when {
+        file.token in selected -> selected - file.token
+        target?.single == true -> setOf(file.token)
+        else -> selected + file.token
+    })
+}
 
 internal data class LibraryUiState(
     val profiles: List<String> = emptyList(),
@@ -60,6 +113,8 @@ internal data class LibraryUiState(
     val notes: Map<SaveKey, String> = emptyMap(),
     val backups: Map<Game, List<RecoveryCopy>> = emptyMap(),
     val review: LibraryReview? = null,
+    val confirmation: ProcessingConfirmation? = null,
+    val processing: ProcessingProgress? = null,
     val result: String? = null,
     val busy: Boolean = false,
     val loaded: Boolean = false,
@@ -72,31 +127,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val preferences = context.getSharedPreferences("save_notes", Context.MODE_PRIVATE)
     private var active: Job? = null
     private var inbox: SaveInbox? = null
-    private val imports = SaveImports(File(context.noBackupFilesDir, "save-imports"))
+    private val imports = Profiles.imports(context)
+    @Volatile private var service: GarlicSaves? = null
 
     @Synchronized
     private fun update(change: (LibraryUiState) -> LibraryUiState) { ui = change(ui) }
 
-    private fun explain(error: Exception): String {
-        if (error is AccessDeniedException) return context.getString(R.string.browser_unavailable)
-        if (error is FileAlreadyExistsException) return context.getString(R.string.library_exists, error.file)
-        if (error !is SaveException) return error.message ?: error.javaClass.simpleName
-        val label = when (error.issue) {
-            SaveIssue.PROFILE -> R.string.library_issue_profile
-            SaveIssue.MISSING -> R.string.library_issue_missing
-            SaveIssue.FORMAT -> R.string.library_issue_format
-            SaveIssue.IDENTITY -> R.string.library_issue_identity
-            SaveIssue.MATCH -> R.string.library_issue_match
-            SaveIssue.DUPLICATE -> R.string.library_issue_duplicate
-            SaveIssue.UNCHANGED -> R.string.library_issue_unchanged
-            SaveIssue.CHANGED -> R.string.library_issue_changed
-            SaveIssue.SPACE -> R.string.library_issue_space
-            SaveIssue.DAMAGED -> R.string.library_issue_damaged
-            SaveIssue.ARCHIVE -> R.string.library_issue_archive
-            SaveIssue.LIMIT -> R.string.library_issue_limit
-        }
-        return listOf(context.getString(label), error.detail).filter { it.isNotBlank() }.joinToString("\n")
-    }
+    private fun explain(error: Exception) = explainSaveError(context, error)
 
     private fun launchIo(block: (check: () -> Unit) -> Unit) {
         if (ui.busy) return
@@ -115,7 +152,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun cancel() { active?.cancel() }
+    fun cancel() {
+        active?.cancel()
+        service?.let { client -> viewModelScope.launch(Dispatchers.IO) { client.disconnect() } }
+    }
     fun dismissResult() = update { it.copy(result = null) }
 
     private fun noteKey(profile: String, id: Long, file: LocalFile) = "$profile:$id:${file.path}:${file.sha256}"
@@ -200,6 +240,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val staging = SaveInbox(Profiles.scratch(context), check = check)
             try {
                 val review = read(staging, check)
+                review.inputs.forEach { it.token }
                 check()
                 inbox = staging
                 update { it.copy(review = review) }
@@ -216,40 +257,163 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val name = selection.items.first().name
             val label = if (selection.items.size == 1) name
                 else context.getString(R.string.library_batch_name, name, selection.items.size)
-            try {
-                LibraryReview(sources, plans(target, sources), label = label)
-            } catch (failure: Exception) {
-                LibraryReview(sources, emptyList(), explain(failure), label)
-            }
+            LibraryReview(sources, label = label, target = target.takeIf { it.replacing })
         }
+    }
+
+    internal fun selectInput(file: IncomingSave) = update { it.copy(review = it.review?.toggle(file)) }
+
+    internal fun selectWorkspace(files: List<IncomingSave>) = update { state ->
+        val review = state.review ?: return@update state
+        if (review.target?.single == true) return@update state
+        val selected = review.selected
+        val group = files.map { it.token }.toSet()
+        state.copy(review = review.copy(selected = if (selected.containsAll(group)) selected - group else selected + group))
+    }
+
+    internal fun selectAllInputs() = update { state ->
+        val review = state.review ?: return@update state
+        if (review.target?.single == true) return@update state
+        val tokens = if (review.selected.size == review.inputs.size) emptySet() else review.inputs.map { it.token }.toSet()
+        state.copy(review = review.copy(selected = tokens))
+    }
+
+    private fun published(saved: ImportedSave) {
+        val old = inbox
+        inbox = null
+        update { it.copy(review = null, imports = listOf(saved) + it.imports,
+            result = context.getString(R.string.library_stored, saved.name, saved.count)) }
+        old?.close()
     }
 
     fun importReview() {
         val review = ui.review ?: return
-        if (review.batch != null || review.inputs.isEmpty()) return
         val staged = inbox ?: return
+        if (review.inputs.isEmpty() || review.target != null || review.plans.isNotEmpty()) return
         launchIo { check ->
-            val saved = imports.save(staged, review.label, check)
-            inbox = null
-            update { it.copy(review = null, imports = listOf(saved) + it.imports,
-                result = context.getString(R.string.library_stored, saved.name, saved.count)) }
-            staged.close()
+            val picked = review.inputs.selectedFiles(review.selected.ifEmpty { review.inputs.map { it.token }.toSet() })
+            val saved = if (review.batch == null && !review.downloaded && picked.size == review.inputs.size) {
+                imports.save(staged, review.label, check)
+            } else {
+                val name = picked.singleOrNull()?.filename ?: context.getString(R.string.library_batch_name, picked.first().filename, picked.size)
+                imports.saveFiles(picked, name, Profiles.scratch(context), check)
+            }
+            published(saved)
         }
     }
 
-    fun openImport(batch: ImportedSave) {
+    internal fun openImport(batch: ImportedSave, target: InputTarget? = null) {
         stage { staging, check ->
-            LibraryReview(imports.open(batch, staging, check), emptyList(), label = batch.name, batch = batch)
+            LibraryReview(imports.open(batch, staging, check), label = batch.name, batch = batch, target = target)
         }
     }
 
-    internal fun targetImport(target: InputTarget, sources: List<IncomingSave>) {
+    fun openFromUpload(profile: String?, batch: ImportedSave) {
+        if (ui.busy || ui.review != null) return
+        if (profile != null && profile != ui.profile) update { LibraryUiState(profile = profile, imports = it.imports) }
+        stage { staging, check ->
+            load()
+            LibraryReview(imports.open(batch, staging, check), label = batch.name, batch = batch)
+        }
+    }
+
+    fun openDownloaded(keys: Set<SaveKey>) {
+        val assets = Profiles.dir(context, ui.profile ?: return)
+        stage { staging, check ->
+            val files = stageDownloaded(assets, keys, staging, check)
+            LibraryReview(files, label = context.getString(R.string.library_title), downloaded = true)
+        }
+    }
+
+    internal fun targetImport(target: InputTarget) {
         val review = ui.review ?: return
-        if (review.batch == null || sources.isEmpty() || target.keys.isEmpty()) return
+        if (review.selected.isEmpty() || target.keys.isEmpty()) return
         launchIo { check ->
-            val changes = plans(target, sources)
+            val changes = plans(target, review.inputs.selectedFiles(review.selected))
             check()
-            update { it.copy(review = review.copy(inputs = sources, plans = changes)) }
+            update { it.copy(review = review.copy(plans = changes)) }
+        }
+    }
+
+    fun backToInputs() = update { state ->
+        state.copy(review = state.review?.copy(plans = emptyList()))
+    }
+
+    /** Re-open the target after the source picker. The old ZIP's temporary files no longer exist. */
+    fun replaceMember(includeProtected: Boolean) {
+        val review = ui.review ?: return
+        val edit = review.target?.edit ?: return
+        val source = review.picked.singleOrNull() ?: return
+        launchIo { check ->
+            val scratch = Profiles.scratch(context)
+            val saved = SaveInbox(scratch, check = check).use { original ->
+                val files = imports.open(edit.batch, original, check)
+                val changed = replaceImport(files, edit.before.token, source, includeProtected)
+                val name = context.getString(R.string.library_revised_name, edit.batch.name)
+                imports.saveFiles(changed, name, scratch, check)
+            }
+            published(saved)
+        }
+    }
+
+    private fun authorizedClient(): GarlicSaves {
+        val settings = AppSettings.load(context)
+        if (!settings.useRemoteOracle || settings.workerKey.isBlank()) throw ProcessingException(ProcessingIssue.AUTH)
+        return GarlicSaves(settings.serverUrl, settings.workerKey)
+    }
+
+    /** Resolve the entire input set locally. Nothing leaves the device in this step. */
+    fun prepareProcessing(operation: SaveOperation) {
+        val review = ui.review ?: return
+        if (review.selected.isEmpty() || review.target != null || review.plans.isNotEmpty()) return
+        launchIo { check ->
+            val jobs = SaveJob.plan(operation, review.inputs, review.selected)
+            val address = authorizedClient().endpoint
+            check()
+            update { it.copy(confirmation = ProcessingConfirmation(address, jobs)) }
+        }
+    }
+
+    fun dismissProcessing() = update { it.copy(confirmation = null) }
+
+    fun confirmProcessing() {
+        val pending = ui.confirmation ?: return
+        val review = ui.review ?: return
+        if (ui.busy) return
+        dismissProcessing()
+        launchIo { check ->
+            val client = authorizedClient()
+            if (client.endpoint != pending.address) throw ProcessingException(ProcessingIssue.ADDRESS)
+            val reports = mutableListOf<String>()
+            var remaining = review.selected
+            service = client
+            try {
+                for ((index, job) in pending.jobs.withIndex()) {
+                    check()
+                    try {
+                        val name = context.getString(if (job.operation == SaveOperation.DECRYPT)
+                            R.string.saves_decrypted else R.string.saves_encrypted, job.label)
+                        val saved = job.execute(client, imports, Profiles.scratch(context), name, check) { step ->
+                            update { it.copy(processing = ProcessingProgress(pending.jobs, index, step, reports.toList())) }
+                        }
+                        remaining = remaining - job.files.map { it.token }.toSet()
+                        reports += context.getString(R.string.saves_done, saved.name)
+                        update { it.copy(imports = listOf(saved) + it.imports) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (e: Exception) {
+                        reports += job.label + "\n" + context.getString(R.string.library_error, explain(e))
+                        if (e is ProcessingException && (e.issue == ProcessingIssue.AUTH || e.status == 429)) break
+                    }
+                }
+            } catch (_: CancellationException) {
+                reports += context.getString(R.string.saves_cancelled)
+            } finally {
+                service = null
+                if (remaining.isNotEmpty()) reports += context.getString(R.string.saves_retry)
+                update { it.copy(processing = null, review = review.copy(selected = remaining),
+                    result = reports.joinToString("\n\n")) }
+            }
         }
     }
 
@@ -330,6 +494,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val temporary = Files.createTempDirectory(Profiles.scratch(context).toPath(), "export-").toFile()
             try {
                 when (target.mode) {
+                    OutputMode.MEMBERS -> {
+                        documents.exportMembers(tree, target.members, temporary)
+                        update { it.copy(result = context.getString(R.string.library_exported)) }
+                    }
                     OutputMode.COPY -> {
                         val original = target.batch?.let { imports.originals(it, check) } ?: checkNotNull(inbox).originals
                         documents.export(tree, original, "GarlicTransfer-${System.currentTimeMillis()}")

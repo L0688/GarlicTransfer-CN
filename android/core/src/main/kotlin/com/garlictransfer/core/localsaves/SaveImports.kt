@@ -1,6 +1,8 @@
 package com.garlictransfer.core.localsaves
 
+import com.garlictransfer.core.metadata.Metadata
 import com.garlictransfer.core.metadata.parseJsonObjectFile
+import kotlinx.serialization.json.JsonObject
 import com.garlictransfer.core.util.toHex
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -47,14 +49,16 @@ class SaveImports(private val library: File) {
         }
     }.sortedByDescending { it.created }
 
-    fun save(inbox: SaveInbox, label: String, check: () -> Unit = {}): ImportedSave {
-        val inputs = requireNotNull(inbox.preview)
+    fun save(inbox: SaveInbox, label: String, check: () -> Unit = {}): ImportedSave =
+        publish(inbox, label, requireNotNull(inbox.preview), check)
+
+    private fun publish(inbox: SaveInbox, label: String, inputs: List<IncomingSave>, check: () -> Unit): ImportedSave {
         require(inbox.hashes.isNotEmpty() && inbox.originals.isDirectory)
         val batch = ImportedSave(
             UUID.randomUUID().toString(), label.take(512), System.currentTimeMillis(),
             inbox.hashes.keys.sumOf { File(inbox.originals, it).length() }, inputs.size,
             inputs.mapNotNull { it.title }.distinct().joinToString(limit = 4),
-            inputs.map { it.format }.toSet(), checksum(inbox.hashes),
+            inputs.map { it.format }.toSet(), checksum(inbox.hashes, inbox.bundle),
         )
         verify(inbox.originals, batch, check)
         val index = buildJsonObject {
@@ -73,11 +77,59 @@ class SaveImports(private val library: File) {
         return batch
     }
 
+    /** Selected members are independent copies, never the entire ZIP. Only this app creates bindings. */
+    fun saveFiles(inputs: List<IncomingSave>, label: String, scratch: File, check: () -> Unit = {}): ImportedSave {
+        require(inputs.isNotEmpty())
+        return SaveInbox(scratch, check = check).use { box ->
+            val bindings = buildJsonObject {
+                for ((path, file) in selectedPaths(inputs)) {
+                    check()
+                    box.addVerified(path, file)
+                    put(path, buildJsonObject {
+                        put("path", file.relativePath)
+                        file.archive?.let { put("archive", it) }
+                        file.title?.let { put("title", it) }
+                        file.owner?.let { put("owner", it) }
+                        file.originProfile?.let { put("profile", it) }
+                        file.entryId?.let { put("entry", it) }
+                        file.consolePath?.let { put("console", it) }
+                        file.time?.let { put("seconds", it.seconds); put("source", it.source.name) }
+                        file.workspace?.let { put("workspace", it) }
+                        file.imageName?.let { put("imageName", it) }
+                    })
+                }
+            }
+            val restored = restoreBindings(box.inspect(), bindings)
+            File(box.bundle, "bindings.json").writeSynced(bindings.toString())
+            publish(box, label, restored, check)
+        }
+    }
+
+    private fun restoreBindings(inputs: List<IncomingSave>, bindings: JsonObject): List<IncomingSave> {
+        if (inputs.size != bindings.size) throw SaveException(SaveIssue.DAMAGED)
+        return inputs.map { file ->
+            val record = bindings[file.relativePath] as? JsonObject ?: throw SaveException(SaveIssue.DAMAGED)
+            val workspace = record.string("workspace")
+            val title = record.string("title")
+            if (file.title != null && title != null && file.title != title) throw SaveException(SaveIssue.IDENTITY)
+            val time = record.string("seconds")?.let {
+                SaveTime(it.toLong(), TimeSource.valueOf(record.string("source")!!))
+            }
+            file.copy(relativePath = record.string("path")!!, title = title ?: file.title, owner = record.string("owner"),
+                archive = record.string("archive"), workspace = workspace, imageName = record.string("imageName") ?: file.imageName,
+                originProfile = record.string("profile"),
+                entryId = record.string("entry")?.toLong(), consolePath = record.string("console"), time = time ?: file.time,
+                format = if (workspace != null && file.readable == null) SaveFormat.INCOMPLETE else file.format)
+        }
+    }
+
     /** Re-run the same format, identity and archive checks. Only ZIP expansions require scratch space. */
     fun open(batch: ImportedSave, inbox: SaveInbox, check: () -> Unit = {}): List<IncomingSave> {
         val originals = File(directory(batch.id), "input")
         val files = verify(originals, batch, check)
-        return inbox.inspectStored(originals, files)
+        val inputs = inbox.inspectStored(originals, files)
+        val bindings = File(originals.parentFile, "bindings.json")
+        return if (bindings.isFile) restoreBindings(inputs, parseJsonObjectFile(bindings)) else inputs
     }
 
     fun originals(batch: ImportedSave, check: () -> Unit = {}): File =
@@ -93,12 +145,19 @@ class SaveImports(private val library: File) {
     }
 
     // Protect the complete set of relative names and original bytes, including ZIPs and sidecars.
-    private fun checksum(hashes: Map<String, String>): String {
+    private fun checksum(hashes: Map<String, String>, bundle: File): String {
         val hash = MessageDigest.getInstance("SHA-256")
         for ((name, sha) in hashes.toSortedMap()) {
             hash.update(name.toByteArray())
             hash.update(0.toByte())
             hash.update(sha.toByteArray())
+        }
+        val bindings = File(bundle, "bindings.json")
+        if (Files.isSymbolicLink(bindings.toPath())) throw SaveException(SaveIssue.DAMAGED)
+        if (bindings.exists()) {
+            if (!bindings.isFile || bindings.length() !in 2L..(32L * 1024 * 1024)) throw SaveException(SaveIssue.DAMAGED)
+            hash.update(0.toByte())
+            hash.update(Metadata.sha256Hex(bindings).toByteArray())
         }
         return hash.digest().toHex()
     }
@@ -133,7 +192,7 @@ class SaveImports(private val library: File) {
                 }
             }
         }
-        if (bytes != batch.bytes || checksum(hashes) != batch.checksum) throw SaveException(SaveIssue.DAMAGED)
+        if (bytes != batch.bytes || checksum(hashes, input.parentFile!!) != batch.checksum) throw SaveException(SaveIssue.DAMAGED)
         return hashes.size
     }
 }

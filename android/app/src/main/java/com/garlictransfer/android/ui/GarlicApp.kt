@@ -187,8 +187,9 @@ fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
                         is Screen.Discover -> DiscoverScreen(onOpenConsole = appViewModel::openConsole, onOpenHelp = appViewModel::openHelp)
                         is Screen.Console -> ConsoleScreen(screen.console)
                         is Screen.Library -> LibraryScreen(library)
-                        is Screen.Upload -> UploadScreen { profile ->
-                            profile?.let(library::selectProfile)
+                        is Screen.Upload -> UploadScreen { profile, batch ->
+                            if (batch == null) profile?.let(library::selectProfile)
+                            else library.openFromUpload(profile, batch)
                             appViewModel.navigate(Screen.Library)
                         }
                         is Screen.Settings -> SettingsScreen()

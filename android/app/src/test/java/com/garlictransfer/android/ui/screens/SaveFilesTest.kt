@@ -74,6 +74,31 @@ class SaveFilesTest {
         }
     }
 
+    @Test fun selectedMembersExportOriginalBytesWithoutTheArchiveOrOtherSlots() {
+        val zip = temporary.newFile("three.ZIP")
+        ZipOutputStream(zip.outputStream()).use { stream ->
+            for (member in listOf("a/slot", "b/slot", "other")) {
+                stream.putNextEntry(ZipEntry(member))
+                stream.write(member.toByteArray())
+                stream.closeEntry()
+            }
+        }
+        val out = temporary.newFolder("out")
+        SaveInbox(app).use { box ->
+            browser.read(box, SaveSelection(listOf(zip), false))
+            val files = box.inspect().sortedBy { it.relativePath }
+            browser.exportMembers(out, listOf(files[1]), app)
+            assertEquals(listOf("slot"), out.list()!!.toList())
+            assertEquals("b/slot", File(out, "slot").readText())
+            browser.exportMembers(out, files.take(2), app)
+            val group = out.listFiles()!!.single { it.isDirectory }
+            assertEquals(listOf("a/slot", "b/slot"), group.walk().filter { it.isFile }.map { it.readText() }.sorted().toList())
+            files.last().source.writeText("changed")
+            assertThrows(SaveException::class.java) { browser.exportMembers(out, listOf(files.last()), app) }
+            assertFalse(File(out, "other").exists())
+        }
+    }
+
     @Test fun linksAndThePrivateStoreAreNeverRecursedInto() {
         val root = temporary.newFolder("inputs")
         Files.createSymbolicLink(File(root, "loop").toPath(), root.toPath())

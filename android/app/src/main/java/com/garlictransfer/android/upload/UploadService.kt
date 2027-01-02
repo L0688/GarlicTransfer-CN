@@ -19,14 +19,12 @@ import com.garlictransfer.android.root.PortLease
 import com.garlictransfer.android.root.PortMode
 import com.garlictransfer.android.root.Ports
 import com.garlictransfer.android.root.RootHelper
-import com.garlictransfer.android.session.Profiles
 import com.garlictransfer.android.session.TransferLocks
 import com.garlictransfer.android.settings.AppSettings
 import com.garlictransfer.core.UploadConfig
 import com.garlictransfer.core.localsaves.UploadSnapshot
 import com.garlictransfer.core.oracle.HtosDeriver
 import com.garlictransfer.core.source.UploadServer
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,18 +35,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Foreground host for the emulated "source console". Regenerates the filtered upload
- * metadata, binds the Data Transfer ports via UploadServer, and reports through
+ * Foreground host for the emulated "source console". Revalidates the confirmed
+ * snapshot, binds the Data Transfer ports via UploadServer, and reports through
  * UploadController. Stops itself on a terminal state or on ACTION_STOP.
  */
 class UploadService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.garlictransfer.android.upload.STOP"
-        private const val EXTRA_PROFILE = "profile"
-        private const val EXTRA_USER_ID = "userId"
-        private const val EXTRA_USER_NAME = "userName"
-        private const val EXTRA_ENTRY_IDS = "entryIds"
+        private const val EXTRA_TICKET = "prepared"
         private const val CHANNEL_ID = "transfers"
         private const val NOTIFICATION_ID = 1007
         const val PORT_HOLDER = "upload"
@@ -57,12 +52,8 @@ class UploadService : Service() {
         // destroy it before the work is done.
         private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        fun startIntent(context: Context, profileDir: File, userId: String, userName: String, entryIds: List<Long>): Intent =
-            Intent(context, UploadService::class.java)
-                .putExtra(EXTRA_PROFILE, profileDir.absolutePath)
-                .putExtra(EXTRA_USER_ID, userId)
-                .putExtra(EXTRA_USER_NAME, userName)
-                .putExtra(EXTRA_ENTRY_IDS, entryIds.toLongArray())
+        fun startIntent(context: Context, ticket: String): Intent =
+            Intent(context, UploadService::class.java).putExtra(EXTRA_TICKET, ticket)
 
         fun stopIntent(context: Context): Intent = Intent(context, UploadService::class.java).setAction(ACTION_STOP)
     }
@@ -88,12 +79,15 @@ class UploadService : Service() {
         locks.acquire()
         stopping.set(false)
         hosting?.cancel()
-        val profile = intent.getStringExtra(EXTRA_PROFILE).orEmpty()
-        val userId = intent.getStringExtra(EXTRA_USER_ID).orEmpty()
-        val userName = intent.getStringExtra(EXTRA_USER_NAME).orEmpty()
-        val entryIds = intent.getLongArrayExtra(EXTRA_ENTRY_IDS)?.toList().orEmpty()
+        val prepared = UploadController.take(intent.getStringExtra(EXTRA_TICKET).orEmpty())
+        if (prepared == null) {
+            UploadController.setState(UploadState.Error(getString(R.string.library_issue_changed)))
+            stopHosting()
+            return START_NOT_STICKY
+        }
+        synchronized(this) { activeSnapshot = prepared.snapshot }
         hosting = scope.launch {
-            launch { host(profile, userId, userName, entryIds) }
+            launch { host(prepared) }
             UploadController.state.collect { state ->
                 if (state is UploadState.Done || state is UploadState.Error) {
                     delay(400)
@@ -116,22 +110,14 @@ class UploadService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
-    private fun host(profile: String, userId: String, userName: String, entryIds: List<Long>) {
-        var pending: UploadSnapshot? = null
+    private fun host(prepared: UploadController.Prepared) {
         try {
             UploadController.setState(UploadState.Preparing)
             val settings = AppSettings.load(this)
-            val profileDir = File(profile)
-            val sourceMetadata = File(profileDir, "metadata.db")
-            if (!sourceMetadata.isFile) throw IllegalStateException(getString(R.string.upload_no_metadata))
-            if (entryIds.isEmpty()) throw IllegalStateException(getString(R.string.upload_no_saves_selected))
-            val snapshot = UploadSnapshot.prepare(
-                AndroidSqlDbFactory, profileDir, userId, userName, entryIds, Profiles.scratch(this),
-            ) {
-                if (stopping.get()) throw java.util.concurrent.CancellationException()
-            }
-            pending = snapshot
-            UploadController.appendLog(getString(R.string.upload_metadata_ready, entryIds.size, userName))
+            val snapshot = prepared.snapshot
+            snapshot.verify(AndroidSqlDbFactory, prepared.user.id, snapshot.entryIds)
+            if (stopping.get()) return
+            UploadController.appendLog(getString(R.string.upload_metadata_ready, snapshot.entryIds.size, prepared.user.name))
             // Older kernels: root redirects 1004-1006 to high ports (RootHelper.openPorts).
             val redirect = UploadController.portMode == PortMode.REDIRECT
             val config = UploadConfig(
@@ -158,8 +144,6 @@ class UploadService : Service() {
             val newServer = UploadServer(config, AndroidSqlDbFactory, UploadController.listener(this), deriver)
             synchronized(this) {
                 if (stopping.get()) return
-                activeSnapshot = snapshot
-                pending = null
                 UploadController.attach(newServer)
             }
             newServer.start()
@@ -169,8 +153,6 @@ class UploadService : Service() {
             if (stopping.get()) return
             UploadController.appendLog(getString(R.string.log_error, failure.message ?: failure.javaClass.simpleName))
             UploadController.setState(UploadState.Error(failure.message ?: getString(R.string.upload_server_failed)))
-        } finally {
-            pending?.close()
         }
     }
 

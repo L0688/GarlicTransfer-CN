@@ -28,10 +28,18 @@ The port is split into two Gradle modules:
   command channel (0x91 power flow, 0x92 echo, 0xA1, 0x93, 0x94, 0xB0-B3), data channel
   (0xA0 busy dance, 0xB2 metadata + save chunks, 0xB4/0xB5 registry reads).
 - One-time pairing listener (`dt_pair.py`): captures the console's 0x91 approval prefix.
-- The local library accepts files, folders and ZIPs before any console download. Imported
-  originals are kept separately from profiles and checked again before use. Choose a target
-  later for a local replacement. Downloads support per-slot and game backups, recovery and
-  offline snapshot checks.
+- The library and Upload share a private import library. Choose individual files within a
+  folder or ZIP, export them, or replace one member in a new version of the import.
+  Downloaded slots support local replacement, whole-game backups, and recovery.
+- Upload checks the selected PS5 images against a complete downloaded game or creates a
+  separate new entry after explicit confirmation. The offline check validates files, both
+  manifests, and the SQLite snapshot without contacting a console. The foreground service
+  uses the exact snapshot reviewed at transfer confirmation.
+- Optional GarlicSaves HTTPS jobs support individual and batched decryption and same-account
+  encryption. Sign in to a service authorized to process your saves. Review the endpoint and
+  all files before sending. A selected workspace includes its metadata and account ID.
+  Verified results appear as separate imports. Local file operations and offline snapshot
+  checks do not submit jobs.
 - The in-app file browser accepts direct paths. Shared storage access and root reading are
   opt-in. A rooted device and explicit authorization are usually required to browse `/data/`.
   Exports only create new files with ordinary app permissions.
@@ -54,6 +62,7 @@ on Android you point at an already-running oracle).
 ```bash
 cd android
 ./gradlew :core:test                       # JVM protocol tests (loopback emulation)
+./gradlew :app:testDebugUnitTest           # import, selection and upload state tests
 ./gradlew :app:assembleDebug               # app-debug.apk
 ./gradlew :app:connectedDebugAndroidTest   # on-device loopback transfer test (needs a device/emulator)
 ```

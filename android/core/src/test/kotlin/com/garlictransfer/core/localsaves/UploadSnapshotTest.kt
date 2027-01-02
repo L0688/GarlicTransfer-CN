@@ -29,6 +29,72 @@ class UploadSnapshotTest {
         return assets
     }
 
+    private val imports get() = SaveImports(File(root, "save-imports"))
+    private fun imported(vararg names: String, title: String = GTA): ImportedSave = SaveInbox(root).use { box ->
+        for ((n, name) in names.withIndex()) box.add("$title/$name", image(93 + n, 8192).inputStream())
+        box.inspect()
+        imports.save(box, "batch")
+    }
+
+    private fun selected(batch: ImportedSave, vararg names: String): Map<ImportedSave, Set<String>> = SaveInbox(root).use {
+        val files = imports.open(batch, it)
+        mapOf(batch to files.filter { file -> file.filename in names }.map { file -> file.token }.toSet())
+    }
+
+    @Test fun `import selection merges one slot only in a complete independent upload snapshot`() {
+        val assets = library()
+        val original = File(assets, "manifest.json").readBytes()
+        val selected = selected(imported(slots[1], slots[3], slots[17]), slots[3])
+        UploadSnapshot.prepareImported(JdbcSqlDb.Factory, assets, OWNER, "tester", GTA, imports, selected, root, false).use {
+            assertEquals(setOf(15L, 22L), it.entryIds)
+            assertEquals(19, it.fileCount)
+            it.verify(JdbcSqlDb.Factory, OWNER, it.entryIds)
+            slots.forEachIndexed { i, name ->
+                assertArrayEquals(if (i == 3) image(94, 8192) else image(i), File(it.assets, "15/$name").readBytes())
+                assertArrayEquals(image(i), File(assets, "15/$name").readBytes())
+            }
+            assertArrayEquals(image(0), File(it.assets, "22/second").readBytes())
+        }
+        assertArrayEquals(original, File(assets, "manifest.json").readBytes())
+        assertTrue(SaveReplacements.backups(assets, Game(OWNER, GTA)).isEmpty())
+    }
+
+    @Test fun `external image upload works without a download and includes only checked members`() {
+        val batch = imported(slots[0], slots[1], slots[2])
+        val selected = selected(batch, slots[1])
+        val profile = File(root, "empty").apply { mkdir() }
+        val metadata = sourceDb(root, OWNER).copyTo(File(profile, "metadata.db"))
+        withDb(metadata) { it.exec("DELETE FROM dir_entry_info_tbl") }
+        for (host in listOf(profile, null)) {
+            UploadSnapshot.prepareImported(JdbcSqlDb.Factory, host, OWNER, "tester", GTA, imports, selected, root, true).use {
+                assertEquals(setOf(EXTERNAL_SAVE_ENTRY_ID), it.entryIds)
+                assertEquals(1, it.fileCount)
+                assertEquals(slots[1], LocalSaves.checked(it.assets, EXTERNAL_SAVE_ENTRY_ID).files.single().file)
+                assertArrayEquals(image(94, 8192), File(it.assets, "$EXTERNAL_SAVE_ENTRY_ID/${slots[1]}").readBytes())
+                it.verify(JdbcSqlDb.Factory, OWNER, it.entryIds)
+            }
+        }
+        assertFalse(File(profile, "manifest.json").exists())
+    }
+
+    @Test fun `missing console entries wrong identities protected slots and stale selections fail closed`() {
+        val assets = library()
+        val batch = imported(slots[3], slots[16])
+        val selected = selected(batch, slots[3])
+        val protected = selected(batch, slots[16])
+        fun snapshot(
+            source: File?, files: Map<ImportedSave, Set<String>>, allow: Boolean = false, title: String = GTA,
+        ) = UploadSnapshot.prepareImported(JdbcSqlDb.Factory, source, OWNER, "tester", title, imports, files, root, allow)
+        assertThrows(SaveException::class.java) { snapshot(null, selected) }
+        assertThrows(SaveException::class.java) { snapshot(assets, protected) }
+        assertThrows(SaveException::class.java) { snapshot(assets, selected, true, "PPSA12345") }
+        assertThrows(SaveException::class.java) { snapshot(null, mapOf(batch to setOf("stale")), true) }
+        assertThrows(SaveException::class.java) { snapshot(null, protected, true) }
+        File(assets, "22/second").delete()
+        assertThrows(SaveException::class.java) { snapshot(assets, selected, true) }
+        assertFalse(root.list().orEmpty().any { it.startsWith("send-") })
+    }
+
     @Test fun `snapshot freezes every selected entry including unchanged slots and metadata`() {
         val assets = library()
         val originalDb = File(assets, "metadata.db").readBytes()

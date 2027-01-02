@@ -1,6 +1,8 @@
 package com.garlictransfer.android.ui.screens
 
+import com.garlictransfer.core.localsaves.IncomingSave
 import com.garlictransfer.core.localsaves.SaveException
+import com.garlictransfer.core.localsaves.selectedPaths
 import com.garlictransfer.core.localsaves.SaveInbox
 import com.garlictransfer.core.localsaves.SaveIssue
 import com.topjohnwu.superuser.nio.ExtendedFile
@@ -79,6 +81,21 @@ internal class SaveDocuments(private val privateDir: File, private val check: ()
             visit(dir, title ?: owner.orEmpty(), 0)
         } else {
             for (file in selection.items) visit(file, file.name, 1)
+        }
+    }
+
+    /** A single selection exports just the file. A set keeps its relative paths under a new folder. */
+    fun exportMembers(folder: File, selected: List<IncomingSave>, scratch: File) {
+        require(selected.isNotEmpty())
+        SaveInbox(scratch, check = check).use { box ->
+            val single = selected.singleOrNull()
+            if (single != null) {
+                box.addVerified(single.filename, single)
+                export(folder, File(box.originals, single.filename))
+            } else {
+                for ((path, file) in selectedPaths(selected)) box.addVerified(path, file)
+                export(folder, box.originals, "GarlicTransfer-${System.currentTimeMillis()}")
+            }
         }
     }
 

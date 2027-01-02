@@ -2,7 +2,13 @@ package com.garlictransfer.android.ui.screens
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,6 +18,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.garlictransfer.android.R
+import com.garlictransfer.android.ui.LocalSnackbarHostState
 import com.garlictransfer.core.localsaves.SaveImports
 import java.io.File
 import java.nio.file.Files
@@ -26,6 +33,73 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LibraryImportTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun pickOneOfTwoImagesInAZipThenFindItOnUploadWithoutAConsole() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val isolated = Files.createTempDirectory(context.cacheDir.toPath(), "selection-test-").toFile()
+        val source = Files.createTempDirectory(requireNotNull(context.getExternalFilesDir(null)).toPath(), "zip-").toFile()
+        val app = object : Application() {
+            init { attachBaseContext(context.applicationContext) }
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = isolated
+            override fun getNoBackupFilesDir(): File = isolated
+        }
+        try {
+            val first = "sdimg_SAVEDATASARC0001"
+            val second = "sdimg_SAVEDATASARC0002"
+            val zip = File(source, "saves.ZIP")
+            ZipOutputStream(zip.outputStream()).use { out ->
+                for (name in listOf(first, second)) {
+                    out.putNextEntry(ZipEntry("PPSA01547/$name"))
+                    out.write(ByteArray(4096).apply { "pfsSKKey".toByteArray().copyInto(this, 0x800) })
+                    out.closeEntry()
+                }
+            }
+            val library = LibraryViewModel(app)
+            val upload = UploadViewModel(app)
+            val openUpload = mutableStateOf(false)
+            val snackbar = SnackbarHostState()
+            compose.setContent {
+                CompositionLocalProvider(LocalSnackbarHostState provides snackbar) {
+                    if (openUpload.value) UploadScreen(upload) { _, _ -> } else LibraryScreen(library)
+                }
+            }
+            compose.waitUntil(10_000) { library.ui.loaded && !library.ui.busy }
+            compose.runOnIdle { library.preview(InputTarget(), SaveSelection(listOf(zip), false)) }
+            compose.waitUntil(10_000) { library.ui.review != null && !library.ui.busy }
+            compose.onNodeWithText(context.getString(R.string.library_import_all, 2)).assertIsDisplayed()
+            compose.runOnIdle { library.selectInput(library.ui.review!!.inputs.single { it.filename == second }) }
+            compose.onNodeWithText(context.getString(R.string.library_import_selected, 1)).performClick()
+            compose.waitUntil(10_000) { library.ui.imports.size == 1 && !library.ui.busy }
+            assertTrue(library.ui.imports.single().count == 1)
+            compose.onNodeWithText(context.getString(R.string.library_close)).performClick()
+            compose.runOnIdle { openUpload.value = true }
+            compose.waitUntil(10_000) { upload.ui.imports.size == 1 && !upload.ui.loading }
+            val pick = context.getString(R.string.upload_pick_members)
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(pick))
+            compose.onNodeWithText(pick).performClick()
+            compose.waitUntil(10_000) { upload.ui.members.isNotEmpty() && !upload.ui.loading }
+            val only = upload.ui.members.values.single().single()
+            assertTrue(only.eligible && only.path.endsWith(second))
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(only.path))
+            compose.onNodeWithText(only.path).performClick()
+            compose.runOnIdle {
+                assertTrue(upload.ui.selectedMembers.single() == only)
+                assertTrue(upload.ui.profiles.isEmpty())
+                upload.owner("12345678")
+                upload.userName("Local")
+                upload.allowNew(true)
+                assertTrue(upload.ui.ready)
+                upload.prepare(false)
+            }
+            compose.waitUntil(20_000) { upload.ui.validation != null && !upload.ui.checking }
+            assertTrue(upload.ui.validation!!.contains(second))
+            assertTrue(!upload.ui.validation!!.contains(first))
+        } finally {
+            isolated.deleteRecursively()
+            source.deleteRecursively()
+        }
+    }
 
     @Test fun importFromTheBrowserWithoutDownloadingAnything() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

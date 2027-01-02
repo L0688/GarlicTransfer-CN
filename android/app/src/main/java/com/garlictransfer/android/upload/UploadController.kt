@@ -3,6 +3,9 @@ package com.garlictransfer.android.upload
 import android.content.Context
 import com.garlictransfer.android.R
 import com.garlictransfer.android.root.PortMode
+import com.garlictransfer.core.ConsoleUser
+import com.garlictransfer.core.localsaves.UploadSnapshot
+import java.util.UUID
 import com.garlictransfer.core.TransferEvent
 import com.garlictransfer.core.TransferListener
 import com.garlictransfer.core.source.UploadServer
@@ -35,6 +38,20 @@ fun UploadState.isActive(): Boolean = when (this) {
  */
 object UploadController {
     private const val MAX_LOG_LINES = 600
+
+    // Hand the foreground service precisely the snapshot the user approved, once.
+    internal data class Prepared(val snapshot: UploadSnapshot, val user: ConsoleUser)
+    private val pending = mutableMapOf<String, Prepared>()
+
+    @Synchronized
+    internal fun offer(prepared: Prepared): String {
+        val ticket = UUID.randomUUID().toString()
+        pending[ticket] = prepared
+        return ticket
+    }
+
+    @Synchronized
+    internal fun take(ticket: String): Prepared? = pending.remove(ticket)
 
     private val _log = MutableStateFlow<List<String>>(emptyList())
     val log: StateFlow<List<String>> = _log.asStateFlow()

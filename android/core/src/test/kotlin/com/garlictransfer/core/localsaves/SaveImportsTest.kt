@@ -121,4 +121,57 @@ class SaveImportsTest {
         }
         assertThrows(SaveException::class.java) { library.originals(saved) }
     }
+
+    @Test fun `one member can be selected even with identical names and payloads in two ZIPs`() {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { out ->
+            out.putNextEntry(ZipEntry(slots[1]))
+            out.write(image(93))
+            out.closeEntry()
+        }
+        val batch = SaveInbox(scratch).use { box ->
+            for (name in listOf("a-$GTA.zip", "b-$GTA.zip")) box.add(name, bytes.toByteArray().inputStream())
+            box.inspect()
+            library.save(box, "both")
+        }
+        val pick = SaveInbox(scratch).use { box -> library.open(batch, box).single { it.archive!!.startsWith("b-") }.token }
+        val subset = SaveInbox(scratch).use { box ->
+            val saved = library.open(batch, box).selectedFiles(setOf(pick))
+            assertTrue(saved.single().displayPath.startsWith("b-"))
+            library.saveFiles(saved, "one", scratch)
+        }
+        assertEquals(1, subset.count)
+        assertEquals(1, library.originals(subset).walk().count { it.isFile })
+        SaveInbox(scratch).use {
+            val only = library.open(subset, it).single()
+            assertEquals(GTA, only.title)
+            assertArrayEquals(image(93), only.source.readBytes())
+        }
+    }
+
+    @Test fun `replace one imported file by name with a new copy and keep siblings and originals`() {
+        val batch = SaveInbox(scratch).use { box ->
+            box.add("$GTA/${slots[0]}", image(10).inputStream())
+            box.add("$GTA/${slots[1]}", image(11).inputStream())
+            box.add("$GTA/${slots[17]}", image(17).inputStream())
+            box.inspect()
+            library.save(box, "original")
+        }
+        val other = IncomingSave.raw(File(root, "picked").apply { writeBytes(image(70)) })
+        val copy = SaveInbox(scratch).use { box ->
+            val inputs = library.open(batch, box)
+            val chosen = inputs.single { it.filename == slots[1] }
+            val settings = inputs.single { it.filename == slots[17] }
+            assertThrows(SaveException::class.java) { replaceImport(inputs, settings.token, other, false) }
+            assertThrows(SaveException::class.java) { replaceImport(inputs, chosen.token, other.copy(title = "PPSA99999"), false) }
+            val next = replaceImport(inputs, chosen.token, other, false)
+            library.saveFiles(next, "replacement", scratch)
+        }
+        for ((current, expected) in listOf(batch to 11, copy to 70)) SaveInbox(scratch).use { box ->
+            val inputs = library.open(current, box).associateBy { it.filename }
+            assertArrayEquals(image(10), inputs.getValue(slots[0]).source.readBytes())
+            assertArrayEquals(image(expected), inputs.getValue(slots[1]).source.readBytes())
+            assertArrayEquals(image(17), inputs.getValue(slots[17]).source.readBytes())
+        }
+    }
 }

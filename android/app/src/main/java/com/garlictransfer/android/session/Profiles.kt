@@ -1,6 +1,7 @@
 package com.garlictransfer.android.session
 
 import android.content.Context
+import com.garlictransfer.core.localsaves.SaveImports
 import java.io.File
 
 object Profiles {
@@ -9,13 +10,15 @@ object Profiles {
     /** A killed process cannot keep a picker or upload alive. Remove only its private scratch data. */
     @Synchronized
     fun scratch(context: Context): File {
-        work?.let { return it }
         val dir = File(context.applicationContext.noBackupFilesDir, "save-staging")
+        if (work == dir && dir.isDirectory) return dir
         if (dir.exists() && !dir.deleteRecursively()) throw java.io.IOException("Cannot clean temporary save files")
         if (!dir.mkdirs()) throw java.io.IOException("Cannot create a private staging directory")
         work = dir
         return dir
     }
+
+    fun imports(context: Context) = SaveImports(File(context.applicationContext.noBackupFilesDir, "save-imports"))
 
     fun root(context: Context): File = File(context.applicationContext.filesDir, "profiles")
 

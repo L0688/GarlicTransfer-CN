@@ -3,6 +3,8 @@ package com.garlictransfer.android.ui.screens
 import android.content.Context
 import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,7 +22,9 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -35,7 +39,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +59,6 @@ import com.garlictransfer.android.root.RootState
 import com.garlictransfer.android.session.Profiles
 import com.garlictransfer.android.settings.AppSettings
 import com.garlictransfer.android.ui.LocalSnackbarHostState
-import com.garlictransfer.android.ui.components.ConfirmDialog
 import com.garlictransfer.android.ui.components.CopyLogButton
 import com.garlictransfer.android.ui.components.EmptyState
 import com.garlictransfer.android.ui.components.LogView
@@ -70,11 +72,16 @@ import com.garlictransfer.android.upload.isActive
 import com.garlictransfer.core.ConsoleUser
 import com.garlictransfer.core.EntryKind
 import com.garlictransfer.core.SaveEntry
+import com.garlictransfer.core.localsaves.ImportedSave
+import com.garlictransfer.core.localsaves.SaveInbox
 import com.garlictransfer.core.localsaves.LocalSaves
 import com.garlictransfer.core.localsaves.UploadSnapshot
 import com.garlictransfer.core.metadata.Metadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 
 data class UploadUiState(
     val profiles: List<String> = emptyList(),
@@ -83,6 +90,19 @@ data class UploadUiState(
     val saves: List<SaveEntry> = emptyList(),
     val selectedUser: String? = null,
     val selectedSaves: Set<Long> = emptySet(),
+    val catalog: List<SaveEntry> = emptyList(),
+    val imports: List<ImportedSave> = emptyList(),
+    val expanded: Set<String> = emptySet(),
+    val members: Map<ImportedSave, List<UploadMember>> = emptyMap(),
+    val chosen: Map<ImportedSave, Set<String>> = emptyMap(),
+    val manualTitle: String = "",
+    val manualOwner: String = "",
+    val manualName: String = "",
+    val allowNew: Boolean = false,
+    val includeProtected: Boolean = false,
+    val loading: Boolean = false,
+    val confirmation: String? = null,
+    val validation: String? = null,
     val lowPortsBlocked: Boolean = true,
     val rootState: RootState = RootState.NONE,
     val requestingRoot: Boolean = false,
@@ -97,19 +117,40 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
 
     // Changes come from the main thread and from IO work: one lock for all.
     private val lock = Any()
+    private var loading: Job? = null
+    private var preparing: Job? = null
+    @Volatile private var prepared: UploadController.Prepared? = null
     private fun update(change: (UploadUiState) -> UploadUiState) {
         synchronized(lock) { ui = change(ui) }
     }
 
     // Reads the profile's metadata.db and manifests: off the main thread.
     fun refresh() {
-        viewModelScope.launch(Dispatchers.IO) { load() }
+        if (ui.checking) return
+        loading?.cancel()
+        update { it.copy(loading = true) }
+        loading = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                load { ensureActive() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                update { it.copy(loading = false, message = explainSaveError(getApplication(), failure)) }
+            }
+        }
     }
 
-    private fun load() {
+    private fun load(check: () -> Unit) {
         val context = getApplication<Application>()
+        val batches = Profiles.imports(context).list()
+        // Publish imports before hashing the downloaded profile. A broken profile must not hide them.
+        check()
+        val ids = batches.map { it.id }.toSet()
+        update { it.copy(imports = batches, members = it.members.filterKeys { batch -> batch.id in ids && batch in batches },
+            expanded = it.expanded.intersect(ids), chosen = it.chosen.filterKeys { batch -> batch in batches }) }
         val profiles = Profiles.available(context)
         val selected = ui.selectedProfile?.takeIf { it in profiles } ?: profiles.firstOrNull()
+        var catalog = emptyList<SaveEntry>()
         var users = emptyList<ConsoleUser>()
         var saves = emptyList<SaveEntry>()
         if (selected != null) {
@@ -117,13 +158,14 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
                 val dir = Profiles.dir(context, selected)
                 LocalSaves.locked(dir) {
                     AndroidSqlDbFactory.open(Profiles.metadata(context, selected)).use { db ->
-                        users = Metadata.readUsers(db)
+                        val inventory = Metadata.readInventory(db, emptySet())
+                        catalog = inventory.first
+                        users = inventory.second
                         val local = LocalSaves.inventory(dir).filter { it.complete }.associateBy { it.id }
-                        saves = Metadata.readInventory(db, local.keys).first
-                            .filter { it.kind == EntryKind.SAVE && it.downloaded }
+                        saves = catalog.filter { it.kind == EntryKind.SAVE && it.id in local }
                             .map { row ->
                                 val entry = local.getValue(row.id)
-                                row.copy(title = entry.title, owner = entry.owner, size = entry.files.sumOf { it.size })
+                                row.copy(downloaded = true, title = entry.title, owner = entry.owner, size = entry.files.sumOf { it.size })
                             }
                     }
                 }
@@ -131,14 +173,20 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         }
         val blocked = Ports.lowPortsBlocked()
         val root = RootHelper.state(getApplication())
+        check()
         update { current ->
+            val sameProfile = selected == current.selectedProfile
+            val user = current.selectedUser?.takeIf { id -> sameProfile && users.any { it.id == id } } ?: users.singleOrNull()?.id
             current.copy(
-                profiles = profiles,
+                profiles = profiles, catalog = catalog, loading = false,
+                allowNew = false, includeProtected = false,
                 selectedProfile = selected,
                 users = users,
                 saves = saves,
-                selectedUser = current.selectedUser?.takeIf { id -> users.any { it.id == id } } ?: users.singleOrNull()?.id,
-                selectedSaves = current.selectedSaves.filter { id -> saves.any { it.id == id } }.toSet(),
+                selectedUser = user,
+                selectedSaves = current.selectedSaves.filter { id ->
+                    sameProfile && saves.any { it.id == id && it.owner.equals(user, true) }
+                }.toSet(),
                 lowPortsBlocked = blocked,
                 rootState = root,
             )
@@ -165,42 +213,111 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectProfile(hostId: String) {
-        update { it.copy(selectedProfile = hostId, selectedUser = null, selectedSaves = emptySet()) }
+        if (ui.checking || ui.loading) return
+        update { it.copy(selectedProfile = hostId, selectedUser = null, selectedSaves = emptySet(),
+            users = emptyList(), catalog = emptyList(), saves = emptyList(), allowNew = false, includeProtected = false) }
         refresh()
     }
 
     fun selectUser(id: String) {
-        update { it.copy(selectedUser = id) }
-    }
-
-    fun toggleSave(id: Long) {
-        update { it.copy(selectedSaves = if (id in it.selectedSaves) it.selectedSaves - id else it.selectedSaves + id) }
-    }
-
-    fun checkSnapshot() {
-        val state = ui
-        val profile = state.selectedProfile ?: return
-        val user = state.users.firstOrNull { it.id == state.selectedUser } ?: return
-        if (state.checking || state.selectedSaves.isEmpty()) return
-        val context = getApplication<Application>()
-        update { it.copy(checking = true) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = try {
-                UploadSnapshot.prepare(AndroidSqlDbFactory, Profiles.dir(context, profile), user.id, user.name,
-                    state.selectedSaves.sorted(), Profiles.scratch(context)).use {
-                    context.getString(R.string.upload_snapshot_ready, state.selectedSaves.size)
-                }
-            } catch (error: Exception) {
-                context.getString(R.string.library_error, error.message ?: error.javaClass.simpleName)
-            }
-            update { it.copy(checking = false, message = result) }
+        if (id != ui.selectedUser) update {
+            it.copy(selectedUser = id, selectedSaves = emptySet(), allowNew = false, includeProtected = false)
         }
     }
 
+    fun toggleSave(id: Long) {
+        update { it.copy(chosen = emptyMap(), selectedSaves = if (id in it.selectedSaves) it.selectedSaves - id else it.selectedSaves + id) }
+    }
+
+    fun expand(batch: ImportedSave) {
+        if (ui.checking || ui.loading) return
+        if (batch in ui.members) {
+            update { it.copy(expanded = if (batch.id in it.expanded) it.expanded - batch.id else it.expanded + batch.id) }
+            return
+        }
+        val context = getApplication<Application>()
+        update { it.copy(loading = true) }
+        loading = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val files = SaveInbox(Profiles.scratch(context), check = { ensureActive() }).use { box ->
+                    Profiles.imports(context).open(batch, box) { ensureActive() }.map { UploadMember(it) }
+                }
+                update { it.copy(members = it.members + (batch to files), expanded = it.expanded + batch.id) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                update { it.copy(message = explainSaveError(context, error)) }
+            } finally {
+                update { it.copy(loading = false) }
+            }
+        }
+    }
+
+    fun selectImport(batch: ImportedSave, tokens: Set<String>) = update { it.toggleImports(batch, tokens) }
+    fun clearImports() = update { it.copy(chosen = emptyMap(), manualTitle = "", allowNew = false, includeProtected = false) }
+    fun title(value: String) = update { it.copy(manualTitle = value.trim().uppercase().take(32), allowNew = false, includeProtected = false) }
+    fun owner(value: String) = update { it.copy(manualOwner = value.trim().lowercase().take(32), allowNew = false) }
+    fun userName(value: String) = update { it.copy(manualName = value.take(64)) }
+    fun allowNew(value: Boolean) = update { it.copy(allowNew = value) }
+    fun allowProtected(value: Boolean) = update { it.copy(includeProtected = value) }
+
+    fun prepare(forTransfer: Boolean) {
+        val state = ui
+        val context = getApplication<Application>()
+        if (!state.ready || UploadController.state.value.isActive()) return
+        val user = state.targetUser ?: return
+        val profile = state.selectedProfile?.let { Profiles.dir(context, it) }
+        update { it.copy(checking = true, message = null) }
+        preparing = viewModelScope.launch(Dispatchers.IO) {
+            var snapshot: UploadSnapshot? = null
+            try {
+                val cache = Profiles.scratch(context)
+                snapshot = if (state.chosen.isNotEmpty()) {
+                    UploadSnapshot.prepareImported(AndroidSqlDbFactory, profile, user.id, user.name, state.gameId,
+                        Profiles.imports(context), state.chosen, cache, state.allowNew, state.includeProtected) { ensureActive() }
+                } else {
+                    UploadSnapshot.prepare(AndroidSqlDbFactory, requireNotNull(profile), user.id, user.name,
+                        state.selectedSaves.sorted(), cache) { ensureActive() }
+                }
+                val summary = state.summary(context, snapshot)
+                ensureActive()
+                if (forTransfer) {
+                    prepared = UploadController.Prepared(snapshot, user)
+                    snapshot = null
+                    update { it.copy(confirmation = summary) }
+                } else update { it.copy(validation = context.getString(R.string.upload_verified, summary)) }
+            } catch (_: CancellationException) {
+                update { it.copy(message = context.getString(R.string.library_cancelled)) }
+            } catch (failure: Exception) {
+                update { it.copy(validation = context.getString(R.string.library_error, explainSaveError(context, failure))) }
+            } finally {
+                snapshot?.close()
+            }
+        }.apply { invokeOnCompletion { if (prepared == null) update { it.copy(checking = false) } } }
+    }
+
+    fun dismissValidation() = update { it.copy(validation = null) }
+    fun cancelPreparation() { preparing?.cancel() }
+
+    private fun discard() {
+        val old = prepared
+        prepared = null
+        update { it.copy(confirmation = null, checking = false, showRootDialog = false) }
+        if (old != null) viewModelScope.launch(Dispatchers.IO) { old.snapshot.close() }
+    }
+
+    override fun onCleared() {
+        prepared?.snapshot?.close()
+        super.onCleared()
+    }
+
     fun onStartClicked() {
+        if (prepared == null || ui.confirmation == null) return
+        update { it.copy(confirmation = null) }
         val settings = AppSettings.load(getApplication())
         // Volunteer workers need the GarlicSaves key: say so before anything.
         if (settings.useRemoteOracle && settings.workerKey.isBlank()) {
+            discard()
             update { it.copy(message = getApplication<Application>().getString(R.string.garlic_key_missing)) }
             return
         }
@@ -220,6 +337,7 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startWithoutRoot() {
         if (!PortLease.reserve(UploadService.PORT_HOLDER)) {
+            discard()
             update { it.copy(message = getApplication<Application>().getString(R.string.ports_busy)) }
             return
         }
@@ -235,12 +353,14 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
             if (!PortLease.reserve(UploadService.PORT_HOLDER)) {
+                discard()
                 update { it.copy(message = context.getString(R.string.ports_busy)) }
                 return@launch
             }
             if (!RootHelper.isRootAvailable()) {
                 PortLease.free(UploadService.PORT_HOLDER)
                 RootHelper.diagnostics(context).forEach(UploadController::appendLog)
+                discard()
                 update { it.copy(message = rootRefusedMessage(context)) }
                 return@launch
             }
@@ -248,6 +368,7 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
             val mode = PortLease.open(context, UploadController::appendLog)
             if (mode == null) {
                 PortLease.free(UploadService.PORT_HOLDER)
+                discard()
                 update { it.copy(message = context.getString(R.string.root_open_failed)) }
                 return@launch
             }
@@ -263,9 +384,7 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         startWithoutRoot()
     }
 
-    fun onDialogCancel() {
-        update { it.copy(showRootDialog = false) }
-    }
+    fun onDialogCancel() = discard()
 
     fun stopTransfer() {
         getApplication<Application>().startService(UploadService.stopIntent(getApplication()))
@@ -284,13 +403,19 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun launchService() {
         val context = getApplication<Application>()
-        val profile = ui.selectedProfile
-        val user = ui.users.firstOrNull { it.id == ui.selectedUser }
-        val ids = ui.selectedSaves.sorted()
-        val started = profile != null && user != null && ids.isNotEmpty() && runCatching {
-            UploadController.setState(UploadState.Preparing)
-            context.startForegroundService(UploadService.startIntent(context, Profiles.dir(context, profile), user.id, user.name, ids))
+        val item = prepared
+        prepared = null
+        val started = item != null && runCatching {
+            val ticket = UploadController.offer(item)
+            try {
+                UploadController.setState(UploadState.Preparing)
+                checkNotNull(context.startForegroundService(UploadService.startIntent(context, ticket)))
+            } catch (failure: Exception) {
+                UploadController.take(ticket)?.snapshot?.close()
+                throw failure
+            }
         }.onFailure { UploadController.setState(UploadState.Error(it.message ?: it.javaClass.simpleName)) }.isSuccess
+        update { it.copy(checking = false) }
         // Nothing hosts the upload: the ports must not stay open.
         if (!started) {
             UploadController.takePortMode()?.let { mode -> PortLease.close(context, mode) }
@@ -300,7 +425,7 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
 }
 
 @Composable
-fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> Unit) {
+fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?, ImportedSave?) -> Unit) {
     val ui = vm.ui
     val uploadState by UploadController.state.collectAsState()
     val uploadLog by UploadController.log.collectAsState()
@@ -314,14 +439,26 @@ fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> 
         }
     }
 
-    var confirm by remember(ui.selectedProfile, ui.selectedUser, ui.selectedSaves) { mutableStateOf(false) }
-    if (confirm) {
-        ConfirmDialog(
-            title = stringResource(R.string.upload_confirm_title),
-            body = stringResource(R.string.upload_confirm_body, ui.selectedUser.orEmpty(), ui.selectedSaves.size),
-            confirmLabel = stringResource(R.string.upload_start),
-            onConfirm = { confirm = false; vm.onStartClicked() },
-            onDismiss = { confirm = false },
+    val enabled = !uploadState.isActive() && !ui.checking && !ui.loading
+    ui.validation?.let { message ->
+        AlertDialog(
+            onDismissRequest = vm::dismissValidation,
+            title = { Text(stringResource(R.string.library_result)) },
+            text = { Text(message, modifier = Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = {
+                TextButton(onClick = vm::dismissValidation) { Text(stringResource(R.string.library_close)) }
+            },
+        )
+    }
+    ui.confirmation?.let { summary ->
+        AlertDialog(
+            onDismissRequest = vm::onDialogCancel,
+            title = { Text(stringResource(R.string.upload_confirm_title)) },
+            text = {
+                Text(summary + "\n\n" + stringResource(R.string.upload_confirm_risk), modifier = Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = { Button(onClick = vm::onStartClicked) { Text(stringResource(R.string.upload_start)) } },
+            dismissButton = { TextButton(onClick = vm::onDialogCancel) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
@@ -338,10 +475,6 @@ fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> 
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (ui.lowPortsBlocked) {
-            item { RootBanner(ui.rootState, ui.requestingRoot, onGrant = vm::grantRoot) }
-        }
-
         if (uploadState.isActive()) {
             item {
                 SectionCard {
@@ -360,17 +493,26 @@ fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> 
 
         item {
             SectionCard {
-                ProfilePicker(
+                if (ui.profiles.isNotEmpty()) ProfilePicker(
                     profiles = ui.profiles,
                     selected = ui.selectedProfile,
-                    onSelect = vm::selectProfile,
+                    onSelect = { if (enabled) vm.selectProfile(it) },
                 )
                 OutlinedButton(
-                    onClick = { onOpenLibrary(ui.selectedProfile) },
-                    enabled = !uploadState.isActive() && !ui.checking, modifier = Modifier.fillMaxWidth(),
+                    onClick = { onOpenLibrary(ui.selectedProfile, null) },
+                    enabled = enabled, modifier = Modifier.fillMaxWidth(),
                 ) { Text(stringResource(R.string.upload_import_local)) }
                 Text(stringResource(R.string.upload_import_hint), style = MaterialTheme.typography.bodySmall)
             }
+        }
+
+        if (ui.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        else if (ui.selectedProfile != null && ui.users.isEmpty()) {
+            item { Text(stringResource(R.string.upload_no_users), color = MaterialTheme.colorScheme.error) }
+        }
+        if (ui.imports.isNotEmpty()) {
+            item { Text(stringResource(R.string.library_imports, ui.imports.size), style = MaterialTheme.typography.titleMedium) }
+            importedUploadRows(ui, vm, enabled) { onOpenLibrary(ui.selectedProfile, it) }
         }
 
         if (ui.users.isNotEmpty()) {
@@ -383,7 +525,7 @@ fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> 
                                 .fillMaxWidth()
                                 .selectable(
                                     selected = ui.selectedUser == user.id,
-                                    enabled = !uploadState.isActive(),
+                                    enabled = enabled,
                                     onClick = { vm.selectUser(user.id) },
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
@@ -391,7 +533,7 @@ fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> 
                             RadioButton(
                                 selected = ui.selectedUser == user.id,
                                 onClick = { vm.selectUser(user.id) },
-                                enabled = !uploadState.isActive(),
+                                enabled = enabled,
                             )
                             // Name above the ID: a long PSN name never pushes the ID off screen.
                             Column(modifier = Modifier.weight(1f)) {
@@ -408,17 +550,19 @@ fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> 
             }
         }
 
+        if (ui.chosen.isNotEmpty()) item { ImportDestination(ui, vm, enabled) }
         if (ui.saves.isNotEmpty()) {
             item {
                 SectionCard {
                     Text(stringResource(R.string.upload_pick_saves), style = MaterialTheme.typography.titleSmall)
                     ui.saves.forEach { save ->
+                        val selectable = enabled && save.owner.equals(ui.selectedUser, true)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .selectable(
                                     selected = save.id in ui.selectedSaves,
-                                    enabled = !uploadState.isActive(),
+                                    enabled = selectable,
                                     onClick = { vm.toggleSave(save.id) },
                                 )
                                 .padding(vertical = 4.dp),
@@ -427,7 +571,7 @@ fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> 
                             Checkbox(
                                 checked = save.id in ui.selectedSaves,
                                 onCheckedChange = { vm.toggleSave(save.id) },
-                                enabled = !uploadState.isActive(),
+                                enabled = selectable,
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(save.title, style = MaterialTheme.typography.bodyMedium)
@@ -441,24 +585,31 @@ fun UploadScreen(vm: UploadViewModel = viewModel(), onOpenLibrary: (String?) -> 
                     }
                 }
             }
-        } else if (ui.selectedProfile != null || ui.profiles.isEmpty()) {
+        } else if (ui.imports.isEmpty() && !ui.loading) {
             item { EmptyState(Icons.Outlined.CloudUpload, stringResource(R.string.upload_empty)) }
+        }
+
+        if (ui.lowPortsBlocked) {
+            item { RootBanner(ui.rootState, ui.requestingRoot, onGrant = vm::grantRoot) }
         }
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val ready = !uploadState.isActive() && !ui.checking && ui.selectedUser != null && ui.selectedSaves.isNotEmpty()
-                OutlinedButton(onClick = vm::checkSnapshot, enabled = ready, modifier = Modifier.fillMaxWidth()) {
+                val ready = enabled && ui.ready
+                OutlinedButton(onClick = { vm.prepare(false) }, enabled = ready, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(if (ui.checking) R.string.library_working else R.string.upload_snapshot_check))
                 }
                 Button(
-                    onClick = { confirm = true },
+                    onClick = { vm.prepare(true) },
                     enabled = ready,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.upload_start))
+                }
+                if (ui.checking && ui.confirmation == null && !ui.showRootDialog) {
+                    TextButton(onClick = vm::cancelPreparation) { Text(stringResource(R.string.cancel)) }
                 }
                 if (uploadState.isActive()) {
                     OutlinedButton(onClick = vm::stopTransfer, modifier = Modifier.fillMaxWidth()) {

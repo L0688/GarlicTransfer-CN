@@ -239,8 +239,12 @@ object Metadata {
         if (sourceMetadata != null) {
             sourceMetadata.copyTo(output, overwrite = true)
         } else {
-            val templateDir = Files.createTempDirectory("garlic-template").toFile()
-            MetadataTemplates.singleSaveDb(templateDir).copyTo(output, overwrite = true)
+            val templateDir = Files.createTempDirectory(output.absoluteFile.parentFile!!.toPath(), "garlic-template-").toFile()
+            try {
+                MetadataTemplates.singleSaveDb(templateDir).copyTo(output, overwrite = true)
+            } finally {
+                templateDir.deleteRecursively()
+            }
         }
         val db = dbFactory.open(output)
         try {
