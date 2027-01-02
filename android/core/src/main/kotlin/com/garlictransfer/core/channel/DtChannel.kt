@@ -8,6 +8,7 @@ import com.garlictransfer.core.crypto.SessionKeys
 import com.garlictransfer.core.oracle.KeyDeriver
 import com.garlictransfer.core.util.recvExact
 import java.io.ByteArrayOutputStream
+import com.garlictransfer.core.ddp.LanRoute
 import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -37,6 +38,7 @@ class DtChannel(
     val version: Int = 0x130,
     private val connectTimeoutMs: Int = 10_000,
     private val ioTimeoutMs: Int = 310_000,
+    private val route: LanRoute? = null,
     /** Technical lines (English) for the session log's details. */
     private val trace: (String) -> Unit = {},
 ) : AutoCloseable {
@@ -62,6 +64,7 @@ class DtChannel(
         val started = System.currentTimeMillis()
         try {
             trace("[channel] connecting to $target")
+            route?.bind(newSocket, host)
             newSocket.connect(InetSocketAddress(host, port), connectTimeoutMs)
             newSocket.soTimeout = ioTimeoutMs
             trace("[channel] connected to $target in ${System.currentTimeMillis() - started} ms")

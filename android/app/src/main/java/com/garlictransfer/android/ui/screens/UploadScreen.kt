@@ -137,7 +137,6 @@ fun UploadScreen(
     if (ui.showRootDialog) {
         RootNoticeDialog(
             onContinueWithRoot = vm::onDialogRoot,
-            onTryWithoutRoot = vm::onDialogTryWithoutRoot,
             onCancel = vm::onDialogCancel,
         )
     }
@@ -246,35 +245,36 @@ fun UploadScreen(
 }
 
 @Composable
-private fun UploadActions(ui: UploadUiState, vm: UploadViewModel, active: Boolean, enabled: Boolean) {
+internal fun UploadActions(ui: UploadUiState, vm: UploadViewModel, active: Boolean, enabled: Boolean) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // With Compose compiler 1.5.10, returning from this inline Column closes one group too many.
         if (active) {
             OutlinedButton(onClick = vm::stopTransfer, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.upload_stop))
             }
-            return@Column
-        }
-        if (ui.loading || ui.checking) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(if (ui.loading) R.string.upload_reading else R.string.library_working),
-                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                if (ui.cancellable) TextButton(onClick = vm::cancelPreparation) { Text(stringResource(R.string.cancel)) }
+        } else {
+            if (ui.loading || ui.checking) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(if (ui.loading) R.string.upload_reading else R.string.library_working),
+                        modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    if (ui.cancellable) TextButton(onClick = vm::cancelPreparation) { Text(stringResource(R.string.cancel)) }
+                }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = vm::checkFiles, enabled = enabled, modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.upload_check_files))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = vm::checkFiles, enabled = enabled, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.upload_check_files))
+                }
+                OutlinedButton(onClick = { vm.prepare(false) }, enabled = enabled, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.upload_snapshot_check))
+                }
             }
-            OutlinedButton(onClick = { vm.prepare(false) }, enabled = enabled, modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.upload_snapshot_check))
+            Button(onClick = { vm.prepare(true) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.upload_start))
             }
-        }
-        Button(onClick = { vm.prepare(true) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.upload_start))
         }
     }
 }

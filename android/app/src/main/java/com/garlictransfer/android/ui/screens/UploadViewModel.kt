@@ -10,17 +10,19 @@ import androidx.lifecycle.viewModelScope
 import com.garlictransfer.android.R
 import com.garlictransfer.android.db.AndroidSqlDbFactory
 import com.garlictransfer.android.root.PortLease
-import com.garlictransfer.android.root.Ports
 import com.garlictransfer.android.root.RootHelper
-import com.garlictransfer.android.root.RootState
+import com.garlictransfer.android.session.ConsoleLan
 import com.garlictransfer.android.session.Profiles
 import com.garlictransfer.android.settings.AppSettings
+import com.garlictransfer.android.settings.ListenerMode
+import com.garlictransfer.android.settings.TransferMode
 import com.garlictransfer.android.ui.components.formatBytes
 import com.garlictransfer.android.upload.UploadController
 import com.garlictransfer.android.upload.UploadService
 import com.garlictransfer.android.upload.UploadState
 import com.garlictransfer.android.upload.isActive
 import com.garlictransfer.core.ConsoleUser
+import com.garlictransfer.core.DiscoveredConsole
 import com.garlictransfer.core.EntryKind
 import com.garlictransfer.core.SaveEntry
 import com.garlictransfer.core.localsaves.CheckedFile
@@ -71,6 +73,8 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
     private fun load(check: () -> Unit) {
         val context = getApplication<Application>()
         val settings = AppSettings.load(context)
+        val listener = settings.transferMode.listener()
+        val knownTargets = KnownConsoles.identities(context)
         val batches = Profiles.imports(context).list()
         val profiles = Profiles.available(context)
         val previous = ui.selectedProfile
@@ -112,6 +116,7 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
             check()
             val next = current.withProfile(selected).copy(
                 loading = false, profiles = profiles, users = users, saves = saves, catalog = catalog,
+                listener = listener, knownTargets = knownTargets,
                 knownGames = local.map { it.game }.toSet() + revisions.keys, staleDownloads = stale,
                 versions = versions, profileError = error,
                 imports = batches, members = current.members.filterKeys { it in batches },
@@ -129,9 +134,15 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** The upload screen reloads this exact profile on re-entry. */
-    fun useConsole(hostId: String, accountId: String) {
+    fun useConsole(console: DiscoveredConsole, accountId: String) {
         if (ui.checking) return
-        update { it.withProfile(hostId, accountId).copy(manual = false, problems = emptyList()) }
+        update { it.withProfile(console.hostId, accountId).copy(manual = false, problems = emptyList(), targetOverride = console.host) }
+    }
+
+    fun targetIp(value: String) = update { current ->
+        val host = value.replace(',', '.').filterNot(Char::isWhitespace).take(32)
+        if (current.checking || current.targetIp == host) current
+        else current.copy(targetOverride = host).resetApprovals()
     }
 
     fun account(value: String) = update { it.withAccount(value) }
@@ -196,7 +207,11 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
     private fun validate(filesOnly: Boolean, forTransfer: Boolean) {
         val state = ui
         if (state.checking || state.loading || UploadController.state.value.isActive()) return
-        val problems = if (filesOnly) listOfNotNull(state.fileIssue) else state.issues
+        val problems = when {
+            filesOnly -> listOfNotNull(state.fileIssue)
+            forTransfer -> state.issues + listOfNotNull(state.transferIssue)
+            else -> state.issues
+        }
         if (problems.isNotEmpty()) {
             update { it.copy(problems = problems) }
             return
@@ -230,9 +245,16 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
                 val summary = state.summary(context, snapshot)
                 ensureActive()
                 if (forTransfer) {
-                    prepared = UploadController.Prepared(snapshot, user)
+                    val target = if (state.listener == ListenerMode.HIGH) {
+                        ConsoleLan.verify(context, state.targetIp, state.expectedHost).console
+                    } else null
+                    ensureActive()
+                    if (target != null) KnownConsoles.remember(context, listOf(target))
+                    val destination = if (target == null) context.getString(state.listener.label) else
+                        context.getString(R.string.lan_confirm, target.host, target.hostId)
+                    prepared = UploadController.Prepared(snapshot, user, state.listener, target)
                     snapshot = null
-                    update { it.copy(confirmation = summary, cancellable = false) }
+                    update { it.copy(confirmation = "$destination\n\n$summary", cancellable = false) }
                 } else update { it.copy(validation = context.getString(R.string.upload_verified, summary)) }
             } catch (_: CancellationException) {
                 update { it.copy(message = context.getString(R.string.library_cancelled)) }
@@ -292,7 +314,7 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
                     item.snapshot.checkDestination(AndroidSqlDbFactory, profile, item.user)
                     AppSettings.load(context)
                 }
-                if (missingService(settings)) discard() else startConfirmed(settings)
+                if (missingService(settings)) discard() else startConfirmed(settings, item.listener)
             } catch (failure: Exception) {
                 discard()
                 update { it.copy(validation = context.getString(R.string.library_error, explainSaveError(context, failure))) }
@@ -300,17 +322,16 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun startConfirmed(settings: AppSettings) {
-        val blocked = Ports.lowPortsBlocked()
-        if (blocked && settings.rootNoticeHidden && settings.uploadWithRoot && RootHelper.state(getApplication()) != RootState.NONE) {
-            onDialogRoot(false)
-        } else if (blocked && settings.rootNoticeHidden && !settings.uploadWithRoot) {
-            onDialogTryWithoutRoot(false)
-        } else if (blocked) {
-            update { it.copy(showRootDialog = true) }
-        } else {
-            // The phone lets apps use these ports: no root needed.
+    private fun startConfirmed(settings: AppSettings, mode: ListenerMode) {
+        if (mode != ListenerMode.ROOT) {
             startWithoutRoot()
+        } else if (settings.transferMode != TransferMode.ROOT) {
+            discard()
+            refresh()
+        } else if (settings.rootNoticeHidden && settings.uploadWithRoot) {
+            onDialogRoot(false)
+        } else {
+            update { it.copy(showRootDialog = true) }
         }
     }
 
@@ -325,12 +346,13 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onDialogRoot(dontShowAgain: Boolean) {
-        persistRootNotice(dontShowAgain, withRoot = true)
+        if (prepared?.listener != ListenerMode.ROOT) return
         update { it.copy(showRootDialog = false) }
         // The log starts here: what root answers stays readable in it.
         UploadController.reset()
         viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
+            if (dontShowAgain) runCatching { persistRootNotice() }
             if (!PortLease.reserve(UploadService.PORT_HOLDER)) {
                 discard()
                 update { it.copy(message = context.getString(R.string.ports_busy)) }
@@ -356,12 +378,6 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun onDialogTryWithoutRoot(dontShowAgain: Boolean) {
-        persistRootNotice(dontShowAgain, withRoot = false)
-        update { it.copy(showRootDialog = false) }
-        startWithoutRoot()
-    }
-
     fun onDialogCancel() = discard()
 
     fun stopTransfer() {
@@ -372,11 +388,10 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         update { it.copy(message = null) }
     }
 
-    private fun persistRootNotice(hidden: Boolean, withRoot: Boolean) {
-        if (!hidden) return
+    private fun persistRootNotice() {
         val context = getApplication<Application>()
         val settings = AppSettings.load(context)
-        AppSettings.save(context, settings.copy(rootNoticeHidden = true, uploadWithRoot = withRoot))
+        AppSettings.save(context, settings.copy(rootNoticeHidden = true, uploadWithRoot = true))
     }
 
     private fun launchService() {

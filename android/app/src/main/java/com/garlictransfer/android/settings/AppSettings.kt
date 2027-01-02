@@ -15,6 +15,7 @@ data class AppSettings(
     /** Send-back: announce this device's global IPv6 instead of the link-local address to a hardware-3 PS5. */
     val uploadGlobalIpv6: Boolean = false,
     val systemVersion: String = "14200007",
+    val transferMode: TransferMode = TransferMode.AUTO,
     val rootNoticeHidden: Boolean = false,
     /** What was chosen when the root message was hidden: with root, or the try without it. */
     val uploadWithRoot: Boolean = true,
@@ -35,6 +36,7 @@ data class AppSettings(
         setProperty("preferIpv6", preferIpv6.toString())
         setProperty("uploadGlobalIpv6", uploadGlobalIpv6.toString())
         setProperty("systemVersion", systemVersion)
+        setProperty("transferMode", transferMode.name)
         setProperty("rootNoticeHidden", rootNoticeHidden.toString())
         setProperty("uploadWithRoot", uploadWithRoot.toString())
         setProperty("installationId", installationId)
@@ -66,6 +68,7 @@ data class AppSettings(
                 preferIpv6 = props.getProperty("preferIpv6", "false").toBoolean(),
                 uploadGlobalIpv6 = props.getProperty("uploadGlobalIpv6", "false").toBoolean(),
                 systemVersion = props.getProperty("systemVersion", "14200007"),
+                transferMode = TransferMode.parse(props.getProperty("transferMode")),
                 rootNoticeHidden = props.getProperty("rootNoticeHidden", "false").toBoolean(),
                 uploadWithRoot = props.getProperty("uploadWithRoot", "true").toBoolean(),
                 installationId = props.getProperty("installationId", ""),

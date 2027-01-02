@@ -202,7 +202,7 @@ fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
                         )
                         is Screen.Console -> ConsoleScreen(screen.console, console,
                             onUseUsers = if (screen.forUpload) { id ->
-                                upload.useConsole(screen.console.hostId, id ?: upload.ui.accountId)
+                                upload.useConsole(screen.console, id ?: upload.ui.accountId)
                                 appViewModel.navigate(Screen.Upload)
                             } else null,
                         )

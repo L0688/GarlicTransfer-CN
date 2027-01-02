@@ -33,7 +33,26 @@
     <string name="console_downloaded">已下载</string>
     <string name="console_pair">配对此 PS5（实验性）</string>
     <string name="console_pair_cancel">取消配对</string>
-    <string name="console_pair_hint">配对需要监听传输端口；在大多数设备上，这需要与上传相同的 root 权限。</string>
+    <string name="console_pair_hint">配对可选。使用 PSN 账号 ID 也能浏览和下载。免 Root 配对需要主机支持高端口。</string>
+    <string name="mode_title">传输模式</string>
+    <string name="mode_auto">自动</string>
+    <string name="mode_rootless">免 Root（实验性）</string>
+    <string name="mode_root">Root 兼容</string>
+    <string name="mode_standard">标准端口（无需 Root）</string>
+    <string name="mode_auto_hint">优先使用标准端口。端口受限时，配对和回传使用实验性高端口，应用不会申请 Root。</string>
+    <string name="mode_rootless_hint">配对和回传使用手机的 TCP 11004、11005 和 UDP 11006。部分 PS5 固件可能不接受高端口。下载仍连接主机的 1004–1006 端口。</string>
+    <string name="mode_root_hint">标准端口受限时，配对和回传将请求 Root，临时调整端口限制或设置转发。传输结束后恢复。</string>
+    <string name="lan_check">检测局域网和手机端口</string>
+    <string name="lan_checking">正在检测…</string>
+    <string name="lan_ports_ok">手机高端口可用。尚未验证 PS5 回连。</string>
+    <string name="lan_no_route">未找到与 PS5 同网段的 Wi-Fi 或以太网连接。请检查两台设备的 IP 地址。</string>
+    <string name="lan_invalid_ip">请填写目标 PS5 的局域网 IPv4 地址。</string>
+    <string name="lan_target">目标 PS5 的 IPv4 地址</string>
+    <string name="lan_confirm">免 Root 回传（实验性）\n目标 PS5　%1$s\n主机 ID　%2$s</string>
+    <string name="lan_unreachable">%1$s 未响应。请检查主机 IP，确认 PS5 已开机且处于主屏幕。</string>
+    <string name="lan_send_error">局域网发现请求发送失败。%1$s</string>
+    <string name="lan_pair_wait">[免 Root] 正在等待 %1$s 配对，请在 PS5 上选择 GarlicTransfer Pairing。</string>
+    <string name="lan_upload_wait">[免 Root] 正在等待 %1$s 回连。若 5 分钟内未连上，将停止公告。</string>
     <string name="console_account_invalid">PSN 账号 ID 无效。请粘贴非零的 64 位十进制数、16 位十六进制或完整的 Base64（末尾有 =）。</string>
     <string name="console_identity_account_support">可直接粘贴十进制、16 位十六进制或 Base64。纯数字按十进制识别，纯数字的十六进制请加 0x。</string>
     <string name="console_done">会话已关闭。主机正在重启。待主机回到主屏幕后，再重新浏览。</string>
@@ -49,7 +68,7 @@
     <string name="console_kind_media">媒体</string>
     <string name="console_kind_other">其他杂项</string>
     <string name="garlic_key_missing">尚未设置 GarlicSaves 密钥。请打开设置并点击“连接 GarlicSaves”，然后再试一次。</string>
-    <string name="pair_needs_root">此设备不允许应用在没有 root 的情况下监听 1004 和 1006 端口（Android 会保留 1024 以下端口）。配对是可选的：可以改用机主用户的 PSN 账号 ID 浏览存档，或使用 root 配对一次。</string>
+    <string name="pair_needs_root">Root 兼容模式未获授权。可在设置中切换到免 Root，或用 PSN 账号 ID 浏览和下载。</string>
     <string name="console_select_none">取消全选</string>
     <string name="console_selected_count">已选择 %1$d / %2$d</string>
     <string name="console_header_details">固件 %1$s · 主机 ID %2$s</string>
@@ -68,7 +87,6 @@
     <string name="library_imported">已替换存档文件。</string>
     <string name="library_exported">已导出到所选文件夹。</string>
 
-    <string name="upload_banner">未在本设备上检测到 root。上传需要 root，因为 Android 禁止绑定 1024 以下的端口。下载存档无需 root 即可使用。</string>
     <string name="upload_banner_root_found">检测到 root，但应用尚未获得权限。请点击“授予 root”，然后在 Magisk（或 KernelSU / APatch）中允许 GarlicTransfer。</string>
     <string name="upload_banner_root_granted">已获得 root：开始上传时应用会开放 1004–1006 端口，结束后关闭。</string>
     <string name="root_grant">授予 root</string>
@@ -92,12 +110,11 @@
     <string name="upload_no_users">该主机档案中没有用户。请从 PS5 重新获取用户信息。</string>
 
     <string name="root_dialog_title">需要 root 权限</string>
-    <string name="root_dialog_body">上传会将本设备变为传输源。主机会通过 TCP 1004 和 TCP 1005 回连，发现服务会监听 UDP 1006——这些都是 1024 以下的端口，Android 会保留它们。在大多数设备上需要 root（Magisk/KernelSU）：GarlicTransfer 将以 root 身份执行 sysctl -w net.ipv4.ip_unprivileged_port_start=1004，只开放传输所需端口，并在结束后恢复原值。没有 root 时，只有内核本身允许低端口，传输才能进行。</string>
+    <string name="root_dialog_body">兼容模式需要临时开放 TCP 1004、1005 和 UDP 1006。应用将通过 Root 把系统非特权端口下限调至 1004，或设置端口转发。结束后会恢复原设置。</string>
     <string name="root_dialog_continue">使用 root 继续</string>
-    <string name="root_dialog_try">尝试无 root</string>
     <string name="root_dialog_dont_show">不再显示</string>
     <string name="root_not_available">root 被拒绝或未响应，且未找到 root 管理应用（Magisk、KernelSU、APatch）。如果这台手机或虚拟机是在自身设置中开启 root，请在相应设置中允许 GarlicTransfer，然后再次点击“授予 root”。如需帮助，请复制日志：其中记录了 su 的返回结果。</string>
-    <string name="root_open_failed">已获得 root，但这台手机无法开放 PS5 端口：内核没有 ip_unprivileged_port_start 设置，iptables 也无法重定向端口。此手机无法上传（下载仍可使用）：请改用 PC 版上传，并复制日志（技术详情）以便寻求帮助。</string>
+    <string name="root_open_failed">Root 兼容模式无法开放或转发标准端口。可在设置中选择免 Root 模式，并检查局域网和手机端口。</string>
     <string name="cancel">取消</string>
 
     <string name="settings_title">传输设置</string>
@@ -139,7 +156,7 @@
     <string name="help_title">如何使用 GarlicTransfer</string>
     <string name="help_intro">在 PS5 和这台手机之间复制存档，无需破解 PS5。首次使用时，请按顺序完成以下步骤。</string>
     <string name="help_need_title">准备工作</string>
-    <string name="help_need_body">• 这台手机与 PS5 连接同一 Wi-Fi。\n• PS5 处于主屏幕，且其用户已登录 PSN。\n• GarlicSaves 密钥：设置 → 连接 GarlicSaves。免费传输目前在滚动 12 小时窗口内允许 15 次 PPR 请求，共享队列最多可容纳 500 个等待中的存档任务。\n• GarlicSaves 的 Priority 套餐价格为每月 $5、120 天 $15 或 365 天 $39.99，均包含 25 GB 云备份。Personal Priority 每分钟最多允许 15 个任务（含 PPR），并支持 2 个进行中的存档任务。\n• 下载和离线检查无需 Root。实际发起回传时，手机开放端口可能需要 Root。</string>
+    <string name="help_need_body">• 这台手机与 PS5 连接同一局域网。\n• PS5 处于主屏幕，且其用户已登录 PSN。\n• GarlicSaves 密钥：设置 → 连接 GarlicSaves。免费传输目前在滚动 12 小时窗口内允许 15 次 PPR 请求，共享队列最多可容纳 500 个等待中的存档任务。\n• GarlicSaves 的 Priority 套餐价格为每月 $5、120 天 $15 或 365 天 $39.99，均包含 25 GB 云备份。Personal Priority 每分钟最多允许 15 个任务（含 PPR），并支持 2 个进行中的存档任务。\n• 下载和离线检查无需 Root。默认自动模式也不会申请 Root。高端口配对和回传属于实验功能。</string>
     <string name="help_find_title">查找你的 PS5</string>
     <string name="help_find_body">① 点击“搜索主机”。\n② 没找到？输入 PS5 的 IP 地址（PS5：设置 → 网络 → 连接状态 → IPv4 地址），然后点击“添加”。\n③ 点击你的 PS5。</string>
     <string name="help_browse_title">下载存档</string>
@@ -147,9 +164,9 @@
     <string name="help_library_title">你的存档</string>
     <string name="help_library_body">① 点“导入存档”，选文件、ZIP 或文件夹。可勾选其中一项或全部导入，无需先下载。\n② 打开导入记录可替换其中一个文件或选择已下载槽位。卸载前请导出要保留的存档。\n③ 加解密需要已授权的 GarlicSaves 服务，每批发送前都会列出文件并要求确认。</string>
     <string name="help_upload_title">上传存档到 PS5</string>
-    <string name="help_upload_body">① 在“上传”展开导入记录，选择文件。点“检查所选存档”可先检查文件。\n② 填写 PSN 账号 ID，点“从 PS5 获取用户信息”。已有档案可直接选择本地用户。核对游戏 ID。\n③ 主机已有存档时先完整下载。没有该游戏的存档时，须确认只发送所选镜像。玩家资料和设置需单独确认。\n④ 校验离线回传快照，备份并核对信息后再开始传输。手机开放端口可能需要 Root。\n⑤ 在 PS5 进入设置 → 系统 → 系统软件 → 数据传输 → 继续 → GarlicTransfer。</string>
+    <string name="help_upload_body">① 在“上传”展开导入记录，选择文件。点“检查所选存档”可先检查文件。\n② 填写 PSN 账号 ID，点“从 PS5 获取用户信息”。已有档案可直接选择本地用户。核对游戏 ID。\n③ 主机已有存档时先完整下载。没有该游戏的存档时，须确认只发送所选镜像。玩家资料和设置需单独确认。\n④ 校验离线回传快照，备份并核对信息后再开始传输。免 Root 回传时请核对目标 PS5 的 IP 和主机 ID。\n⑤ 在 PS5 进入设置 → 系统 → 系统软件 → 数据传输 → 继续 → GarlicTransfer。</string>
     <string name="help_trouble_title">遇到问题？</string>
-    <string name="help_trouble_body">• 卡在 “Waking … for Data Transfer” 然后 “Retrying”：请在 GarlicSaves 账号中查看剩余 PPR 额度。如果服务繁忙，请稍后再试。\n• 找不到 PS5：是否连接同一 Wi-Fi？在手机虚拟机（Anderium、Waydroid…）中，请输入 PS5 的 IP 地址。\n• 即使有 root 仍显示 “Port blocked”：请在确认传输后的权限提示中选择 Root，并在手机的 Root 管理器里允许该应用。\n• 结果 0x6：PS5 用户未登录 PSN。\n• “Root was refused or not answered”：KernelSU 和 APatch 不会弹出提示，请在它们的超级用户标签页中启用该应用。在 Magisk → 设置 中，超级用户访问必须允许应用，自动响应必须设为“提示”。\n• 旧款手机（提示 “no ip_unprivileged_port_start setting”）：应用会改用 iptables 转发端口。如果仍然失败，此手机无法上传：请使用 PC 版。\n• 寻求帮助时：勾选日志上方的“技术详情”，然后点击“复制日志”。</string>
+    <string name="help_trouble_body">• 卡在 “Waking … for Data Transfer” 然后 “Retrying”：请在 GarlicSaves 账号中查看剩余 PPR 额度。如果服务繁忙，请稍后再试。\n• 找不到 PS5：是否连接同一 Wi-Fi？在手机虚拟机（Anderium、Waydroid…）中，请输入 PS5 的 IP 地址。\n• PS5 找不到手机时，请在设置中检测局域网和手机端口。检查路由器是否启用了设备隔离。若主机不接受高端口，可手动切换到 Root 兼容模式。\n• 结果 0x6：PS5 用户未登录 PSN。\n• “Root was refused or not answered”：KernelSU 和 APatch 不会弹出提示，请在它们的超级用户标签页中启用该应用。在 Magisk → 设置 中，超级用户访问必须允许应用，自动响应必须设为“提示”。\n• 旧款手机（提示 “no ip_unprivileged_port_start setting”）：应用会改用 iptables 转发端口。如果仍然失败，可试用免 Root 模式。\n• 寻求帮助时：勾选日志上方的“技术详情”，然后点击“复制日志”。</string>
     <string name="root_denied_magisk">Magisk 拒绝了请求或未响应。在 Magisk → 超级用户 中，如果列表里有 GarlicTransfer，请将其开启。在 Magisk → 设置 中，超级用户访问必须允许应用，自动响应必须设为“提示”。然后再次点击“授予 root”。</string>
     <string name="root_denied_manual">%1$s 从不弹出提示：打开 %1$s → 超级用户，开启 GarlicTransfer，然后再次点击“授予 root”。</string>
     <string name="settings_pair_wait">配对最长等待时间</string>
@@ -199,7 +216,7 @@
     <string name="session_identity_pairing">电源请求身份：已配对主机</string>
     <string name="session_identity_metadata">电源请求身份：已有元数据</string>
     <string name="session_no_single_owner">metadata.db 中没有可用于识别的唯一在线用户</string>
-    <string name="session_pair_listening">[配对] 配对监听已启动；请在 PS5 上选择“GarlicTransfer 配对”</string>
+    <string name="session_pair_listening">[配对] 正在准备监听，请在 PS5 上选择 GarlicTransfer Pairing。</string>
     <string name="session_pair_ports_open">[配对] 已通过 root 开放 1004–1006 端口，直到配对结束</string>
     <string name="session_pair_saved">[配对] 已为这台 PS5 保存配对信息；请返回其主屏幕，然后浏览存档</string>
     <string name="session_pair_cancelled">[配对] 已取消</string>

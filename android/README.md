@@ -68,7 +68,7 @@ on Android you point at an already-running oracle).
   `local.properties` or `ANDROID_HOME`).
 - A PS5 and the phone on the same local network.
 - A PPR oracle: HTOS volunteer worker key, or a jailbroken console running the oracle.
-- **For Upload: root access on most devices** (see below).
+- For experimental high-port transfers, connect both devices to the same private IPv4 subnet.
 
 ## Build and test
 
@@ -86,25 +86,43 @@ Install and run on a connected device or emulator:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Upload and root (low port bindings)
+## Transfer modes
 
-Upload turns the phone into the transfer *source*: the console connects back to
-**TCP 1004** and **TCP 1005**, and discovery listens on **UDP 1006**. These ports are below
-1024, and Android's default `net.ipv4.ip_unprivileged_port_start` is 1024, so a normal app
-cannot bind them.
+Downloads connect to the PS5 on UDP 1006 and TCP 1004/1005. Use your PSN account ID,
+a saved pairing, or the owner of a previously downloaded catalog. Pairing is optional.
+Console connections prefer Wi-Fi or Ethernet. Online authorization uses the normal
+Android network. The oracle requirements and save validation checks are unchanged.
 
-After confirming the snapshot for transfer, the app checks port access. If permission
-is needed, it offers these choices unless you already saved a preference.
+Choose a mode in Settings and save it before starting a pairing or upload.
 
-- **Continue with root** — via libsu, the app runs
-  `sysctl -w net.ipv4.ip_unprivileged_port_start=1004`, which opens exactly ports
-  1004-1023 for unprivileged binding (and nothing below). The default is restored when the
-  transfer stops. Works with Magisk/KernelSU; if root is denied, the transfer aborts.
-- **Try without root** — some kernels (and some emulators) allow low ports directly; if the
-  bind fails, the app reports it.
-- **Cancel.**
+| Mode | Phone ports | Root access |
+| --- | --- | --- |
+| Auto (default) | Standard ports when available, otherwise experimental high ports | Never requested for transfers |
+| Rootless (experimental) | TCP 11004/11005 and UDP 11006 | Never requested for transfers |
+| Root compatibility | TCP 1004/1005 and UDP 1006 | Requested only when needed |
 
-The Upload engine runs in a foreground service while hosting a transfer.
+1. Leave the PS5 on its home screen and search for it, or enter its LAN IPv4 address.
+2. For an upload, select the profile and saves. Check the backup and snapshot offline.
+   Verify the destination IP and host ID before confirming. The app checks the current
+   console again before hosting the approved snapshot in a foreground service.
+3. On the PS5, open **Settings → System → System Software → Data Transfer**.
+   Select **GarlicTransfer** for upload or **GarlicTransfer Pairing** for pairing.
+   A pairing attempt does not start a save transfer.
+
+High-port mode uses the [xcsave Android discovery approach](https://github.com/XingChenwa/xcsave/blob/f3263bbfb22f615bd2e6c6d148aeb2e88daf7ca9/docs/ANDROID-HIGH-PORTS.zh-CN.md).
+The phone sends rate-limited discovery announcements to the selected PS5's dynamic
+search ports on the local network. A direct search lets the phone address that port
+alone. Announcements stop on connection, cancellation or after five minutes. This
+limit does not interrupt an active transfer. For hardware 3, high-port IPv6 data
+requires a known console IPv6 address. Otherwise the phone offers IPv4.
+
+**Compatibility is experimental.** Loopback tests cannot establish whether a console
+firmware accepts the advertised command port and adjacent data port. The network check
+in Settings tests local binds only. If the phone is missing from the PS5 list, check
+client isolation, the console IP and the session log. A rooted phone can use Root
+compatibility. It temporarily lowers the unprivileged port threshold to 1004 or
+installs forwarding rules and restores the previous state after the operation.
+The optional root file browser is independent of the transfer mode.
 
 ## Layout
 

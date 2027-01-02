@@ -11,15 +11,14 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 
 /**
- * The upload path binds TCP 1004/1005 and UDP 1006. Ports below
+ * The standard upload path binds TCP 1004/1005 and UDP 1006. Ports below
  * /proc/sys/net/ipv4/ip_unprivileged_port_start (1024 on stock kernels) are privileged,
- * so on most devices upload needs root; some kernels (and emulators) allow low ports directly.
+ * so Auto switches to high ports on devices that cannot bind them directly.
  */
 object Ports {
     const val COMMAND_PORT = 1004
     const val DATA_PORT = 1005
     const val DISCOVERY_PORT = 1006
-    const val HIGHEST_NEEDED = DISCOVERY_PORT
 
     fun unprivilegedPortStart(): Int? = runCatching {
         File("/proc/sys/net/ipv4/ip_unprivileged_port_start").readText().trim().toInt()
@@ -28,7 +27,7 @@ object Ports {
     /** True when the needed ports are privileged for this app (root required to bind them). */
     fun lowPortsBlocked(): Boolean {
         // SELinux denies untrusted apps the /proc sysctl read, so fall back to a trial bind.
-        unprivilegedPortStart()?.let { return it > HIGHEST_NEEDED }
+        if ((unprivilegedPortStart() ?: 0) > COMMAND_PORT) return true
         return !probeLowPorts()
     }
 
@@ -38,10 +37,8 @@ object Ports {
             ServerSocket().use { it.bind(InetSocketAddress(DATA_PORT)) }
             DatagramSocket(null).use { it.bind(InetSocketAddress(DISCOVERY_PORT)) }
             true
-        } catch (failure: Exception) {
-            val message = failure.message ?: return false
-            // EADDRINUSE means the kernel allows the port (often our own server holding it).
-            message.contains("EADDRINUSE") || message.contains("Address already in use")
+        } catch (_: Exception) {
+            false
         }
     }
 }

@@ -3,7 +3,9 @@ package com.garlictransfer.android.upload
 import android.content.Context
 import com.garlictransfer.android.R
 import com.garlictransfer.android.root.PortMode
+import com.garlictransfer.android.settings.ListenerMode
 import com.garlictransfer.core.ConsoleUser
+import com.garlictransfer.core.DiscoveredConsole
 import com.garlictransfer.core.localsaves.UploadSnapshot
 import java.util.UUID
 import com.garlictransfer.core.TransferEvent
@@ -40,7 +42,16 @@ object UploadController {
     private const val MAX_LOG_LINES = 600
 
     // Hand the foreground service precisely the snapshot the user approved, once.
-    internal data class Prepared(val snapshot: UploadSnapshot, val user: ConsoleUser)
+    internal data class Prepared(
+        val snapshot: UploadSnapshot,
+        val user: ConsoleUser,
+        val listener: ListenerMode,
+        val target: DiscoveredConsole?,
+    ) {
+        init {
+            require((listener == ListenerMode.HIGH) == (target != null))
+        }
+    }
     private val pending = mutableMapOf<String, Prepared>()
 
     @Synchronized

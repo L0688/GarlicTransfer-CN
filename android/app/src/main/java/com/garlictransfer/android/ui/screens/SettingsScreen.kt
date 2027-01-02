@@ -31,7 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.garlictransfer.android.R
+import com.garlictransfer.android.session.ConsoleLan
 import com.garlictransfer.android.settings.AppSettings
+import com.garlictransfer.android.settings.TransferMode
 import com.garlictransfer.android.settings.DeviceAuth
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.garlictransfer.android.ui.LocalSnackbarHostState
+import com.garlictransfer.android.ui.components.CopyLogButton
 import com.garlictransfer.android.ui.components.SectionCard
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -51,6 +54,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     var hardware by mutableStateOf("0")
     var preferIpv6 by mutableStateOf(false)
     var uploadGlobalIpv6 by mutableStateOf(false)
+    var transferMode by mutableStateOf(TransferMode.AUTO)
+    var checkingNetwork by mutableStateOf(false)
+        private set
+    var networkResult by mutableStateOf<String?>(null)
+        private set
     var pairWaitMinutes by mutableStateOf(5)
     var systemVersion by mutableStateOf("")
     var savedTick by mutableStateOf(false)
@@ -69,6 +77,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         hardware = settings.hardware.toString()
         preferIpv6 = settings.preferIpv6
         uploadGlobalIpv6 = settings.uploadGlobalIpv6
+        transferMode = settings.transferMode
         pairWaitMinutes = settings.pairWaitMinutes
         systemVersion = settings.systemVersion
         authorizedUser = settings.authorizedUser
@@ -117,6 +126,21 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         authCode = null
     }
 
+    fun checkNetwork() {
+        if (checkingNetwork) return
+        checkingNetwork = true
+        networkResult = null
+        viewModelScope.launch {
+            try {
+                networkResult = withContext(Dispatchers.IO) { ConsoleLan.diagnostics(getApplication()) }
+            } catch (failure: Exception) {
+                networkResult = failure.message ?: failure.javaClass.simpleName
+            } finally {
+                checkingNetwork = false
+            }
+        }
+    }
+
     fun save() {
         // GarlicTransfer Enhanced 0.5.5: from the saved settings, so the
         // values this screen does not show (log details…) stay.
@@ -131,6 +155,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 hardware = hardware.trim().toIntOrNull()?.coerceIn(0, 3) ?: 0,
                 preferIpv6 = preferIpv6,
                 uploadGlobalIpv6 = uploadGlobalIpv6,
+                transferMode = transferMode,
                 pairWaitMinutes = pairWaitMinutes,
                 systemVersion = systemVersion.trim().ifEmpty { "14200007" },
                 authorizedUser = authorizedUser,
@@ -246,12 +271,40 @@ fun SettingsScreen(vm: SettingsViewModel = viewModel()) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+        item {
+            SectionCard {
+                TransferModePicker(vm.transferMode) { vm.transferMode = it }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = vm::checkNetwork, enabled = !vm.checkingNetwork, modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(if (vm.checkingNetwork) R.string.lan_checking else R.string.lan_check))
+                }
+                vm.networkResult?.let { result ->
+                    Text(result, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                    CopyLogButton(result.lines())
+                }
                 Button(onClick = vm::save, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.settings_save))
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TransferModePicker(selected: TransferMode, onSelect: (TransferMode) -> Unit) {
+    Text(stringResource(R.string.mode_title), style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TransferMode.entries.forEach { mode ->
+            FilterChip(selected = selected == mode, onClick = { onSelect(mode) },
+                label = { Text(stringResource(mode.label)) })
+        }
+    }
+    Text(stringResource(selected.hint), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

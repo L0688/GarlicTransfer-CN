@@ -9,6 +9,7 @@ import com.garlictransfer.core.crypto.CommandHeader
 import com.garlictransfer.core.crypto.RECORD_MAX_SIZE
 import com.garlictransfer.core.crypto.RecordLayer
 import com.garlictransfer.core.crypto.SessionKeys
+import com.garlictransfer.core.ddp.DdpAnnouncements
 import com.garlictransfer.core.gfp5.Gfp5
 import com.garlictransfer.core.metadata.Metadata
 import com.garlictransfer.core.metadata.SqlDbFactory
@@ -177,8 +178,7 @@ internal fun describeAddress(bytes: ByteArray): String =
 
 /**
  * Upload path: emulates a PS5 "source" console on this device (port of poc/dt_source.py).
- * Binds UDP [UploadConfig.discoveryPort] plus TCP command/data ports — the stock ports
- * (1004/1005/1006) are privileged, so on Android this needs root; the app surfaces that.
+ * Binds the local UDP discovery and TCP command/data ports selected for this transfer.
  */
 class UploadServer(
     val config: UploadConfig,
@@ -207,6 +207,12 @@ class UploadServer(
     private val threads = CopyOnWriteArrayList<Thread>()
     private val sessions = ConcurrentHashMap.newKeySet<Socket>()
     private var discoverySocket: DatagramSocket? = null
+    @Volatile private var announcements: DdpAnnouncements? = null
+    @Volatile private var consoleConfirmed = false
+    private val verifiedIpv6 = config.highPortTarget?.console?.address
+        ?.takeIf { it.matches(Regex("[A-Fa-f0-9]{32}")) }
+        ?.let { InetAddress.getByAddress(it.hexToBytes()) as? Inet6Address }
+        ?.takeUnless { it.isMulticastAddress || it.isAnyLocalAddress || it.isLoopbackAddress }
     private var replySocket: DatagramSocket? = null
     private var commandListener: ServerSocket? = null
     private var dataListener: ServerSocket? = null
@@ -220,8 +226,18 @@ class UploadServer(
     fun start() {
         synchronized(stateLock) {
             if (running) return
-            config.advertiseAddress?.let { dataAddress = packedDataAddress(it) }
-            val bind = config.bindAddress?.let { InetAddress.getByName(it) }
+            val target = config.highPortTarget
+            consoleConfirmed = false
+            if (target != null) {
+                require(config.expectedHostId.equals(target.console.hostId, true))
+                require(config.replyPort == null && config.advertisedCommandPort == null)
+                require(config.commandPort in 1024..65534 && config.dataPort == config.commandPort + 1)
+                require(config.discoveryPort in 1024..65535)
+                dataAddress = ipv4MappedBytes(target.route.local.address)
+            } else {
+                config.advertiseAddress?.let { dataAddress = packedDataAddress(it) }
+            }
+            val bind = target?.route?.local ?: config.bindAddress?.let { InetAddress.getByName(it) }
             try {
                 val udp = DatagramSocket(null)
                 discoverySocket = udp
@@ -231,8 +247,13 @@ class UploadServer(
                         bind(if (bind != null) InetSocketAddress(bind, port) else InetSocketAddress(port))
                     }
                 }
-                udp.reuseAddress = true
-                udp.bind(if (bind != null) InetSocketAddress(bind, config.discoveryPort) else InetSocketAddress(config.discoveryPort))
+                if (target != null) {
+                    target.route.bind(udp, config.discoveryPort)
+                    announcements = DdpAnnouncements(target, udp, discoveryReply("SRCH"))
+                } else {
+                    udp.reuseAddress = true
+                    udp.bind(if (bind != null) InetSocketAddress(bind, config.discoveryPort) else InetSocketAddress(config.discoveryPort))
+                }
                 val command = ServerSocket()
                 commandListener = command
                 command.reuseAddress = true
@@ -245,8 +266,19 @@ class UploadServer(
                 spawn("gt-ddp") { discoveryLoop(udp) }
                 spawn("gt-cmd-accept") { acceptLoop(command, "cmd") { socket -> serveCommand(socket) } }
                 spawn("gt-data-accept") { acceptLoop(data, "data") { socket -> serveData(socket) } }
+                announcements?.let { sender ->
+                    spawn("gt-upload-announce") {
+                        try {
+                            sender.run { stop("Timed out waiting for the selected PS5", sender) }
+                        } catch (failure: Exception) {
+                            stop("PS5 announcement failed: ${failure.message}", sender)
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 running = false
+                announcements?.close()
+                announcements = null
                 runCatching { discoverySocket?.close() }
                 runCatching { replySocket?.close() }
                 replySocket = null
@@ -269,14 +301,17 @@ class UploadServer(
 
     fun stop() = stop(null)
 
-    private fun stop(error: String?) {
+    private fun stop(error: String?, waitingFor: DdpAnnouncements? = null) {
         val toJoin: List<Thread>
         synchronized(stateLock) {
+            if (waitingFor != null && waitingFor !== announcements) return
             if (!running && discoverySocket == null && commandListener == null && dataListener == null &&
                 ipv6DataListener == null
             ) return
             running = false
             sawB3 = false
+            announcements?.close()
+            announcements = null
             runCatching { discoverySocket?.close() }
             runCatching { replySocket?.close() }
             replySocket = null
@@ -366,8 +401,9 @@ class UploadServer(
         throw DtException("hardware-3 transfers need IPv6 on the adapter used by this connection; enable IPv6 and retry")
     }
 
-    private fun prepareIpv6DataListener() {
+    private fun prepareIpv6DataListener(socket: Socket, address: ByteArray) {
         synchronized(stateLock) {
+            if (!running) throw DtException("Upload stopped")
             if (ipv6DataListener != null) return
             if (dataListener?.inetAddress is Inet6Address) {
                 // Android (and dual-stack JDKs) bind wildcard listeners to :: and accept IPv4 + IPv6.
@@ -375,7 +411,10 @@ class UploadServer(
                 return
             }
             val listener = try {
-                openIpv6OnlyDataListener()
+                if (config.highPortTarget == null) openIpv6OnlyDataListener() else {
+                    val local = adapterAddresses(socket).first { it.address.contentEquals(address) }
+                    ServerSocket(config.dataPort, 1, local)
+                }
             } catch (e: Throwable) {
                 throw DtException("could not bind an IPv6 data listener: ${e.message ?: e.javaClass.simpleName}", e)
             }
@@ -415,17 +454,21 @@ class UploadServer(
             return dataAddress to false
         }
         try {
+            if (config.highPortTarget != null && verifiedIpv6 == null) {
+                throw DtException("the selected PS5 did not supply an IPv6 address")
+            }
             val linkLocal = localLinkLocal(socket)
-            prepareIpv6DataListener()
             log("[compat] hardware 3: extended console info and IPv6 data")
             if (config.advertiseGlobalIpv6) {
                 val global = pickGlobalIpv6(adapterAddresses(socket))
                 if (global != null) {
+                    prepareIpv6DataListener(socket, global)
                     log("[compat] advertising the global IPv6 data address")
                     return global to true
                 }
                 log("[compat] no global IPv6 on the adapter facing the PS5; using the link-local address")
             }
+            prepareIpv6DataListener(socket, linkLocal)
             return linkLocal to true
         } catch (failure: Exception) {
             if (!ipv4Command(socket)) throw failure
@@ -436,6 +479,19 @@ class UploadServer(
 
     // --- Discovery responder ---
 
+    private fun discoveryReply(verb: String): ByteArray {
+        val common = "HTTP/1.1 200 Ok\n" +
+            "host-id:${config.hostId}\n" +
+            "host-request-port:${config.advertisedCommandPort ?: config.commandPort}\n" +
+            "device-discovery-protocol-version:00030010\n"
+        val reply = if (verb == "SRCH") {
+            common + "host-type:PS5\nhost-name:${config.hostName}\nsystem-version:${config.systemVersion}\n"
+        } else {
+            common + "host-network:0\nhost-address:${dataAddress.toHex()}\n"
+        }
+        return reply.toByteArray(Charsets.US_ASCII)
+    }
+
     private fun discoveryLoop(socket: DatagramSocket) {
         val buffer = ByteArray(4096)
         while (running) {
@@ -445,21 +501,15 @@ class UploadServer(
             } catch (e: Exception) {
                 if (running && !socket.isClosed) continue else break
             }
+            val target = config.highPortTarget
+            if (target != null && packet.address != target.peer) continue
             val verb = String(packet.data, packet.offset, packet.length, Charsets.US_ASCII).substringBefore(' ')
-            log("[ddp] ${packet.address.hostAddress}: $verb")
             if (verb != "SRCH" && verb != "LAUNCH4") continue
-            detectDataAddress(packet.address)
-            val common = "HTTP/1.1 200 Ok\n" +
-                "host-id:${config.hostId}\n" +
-                "host-request-port:${config.advertisedCommandPort ?: config.commandPort}\n" +
-                "device-discovery-protocol-version:00030010\n"
-            val reply = if (verb == "SRCH") {
-                common + "host-type:PS5\nhost-name:${config.hostName}\nsystem-version:${config.systemVersion}\n"
-            } else {
-                common + "host-network:0\nhost-address:${dataAddress.toHex()}\n"
-            }
+            log("[ddp] ${packet.address.hostAddress}: $verb")
+            if (target == null) detectDataAddress(packet.address)
+            if (verb == "SRCH") announcements?.noteSearch(packet)
             try {
-                val bytes = reply.toByteArray(Charsets.US_ASCII)
+                val bytes = discoveryReply(verb)
                 socket.send(DatagramPacket(bytes, bytes.size, packet.address, packet.port))
                 // Redirected ports: the same answer from the high port that
                 // root makes leave from UDP 1006 (see UploadConfig.replyPort).
@@ -498,10 +548,20 @@ class UploadServer(
             } catch (e: Exception) {
                 break
             }
+            val target = config.highPortTarget
+            val expectedPeer = if (tag == "data6") verifiedIpv6 else target?.peer
+            if (target != null && (socket.inetAddress != expectedPeer || tag != "cmd" && !consoleConfirmed)) {
+                runCatching { socket.close() }
+                continue
+            }
             synchronized(stateLock) {
                 if (!running || server.isClosed) {
                     socket.close()
                     return
+                }
+                if (tag == "cmd") {
+                    announcements?.close()
+                    announcements = null
                 }
                 sessions += socket
             }
@@ -631,6 +691,11 @@ class UploadServer(
                 when (header.cmd) {
                     0x91, 0x93 -> {
                         if (body.size < POWER_REQUEST_BODY_SIZE) throw DtException("malformed power request: ${body.size} bytes")
+                        if (config.highPortTarget != null &&
+                            !body.copyOfRange(32, 38).toHex().equals(config.expectedHostId, true)) {
+                            stop("Power request console ID does not match the selected console")
+                            return
+                        }
                         val reader = leReader(body)
                         val hardware = reader.apply { position(44) }.int
                         val productCode = reader.apply { position(48) }.int
@@ -648,6 +713,7 @@ class UploadServer(
                             sendSequence = sendResponse(records, keys, sendSequence, header, 33, ByteArray(0))
                             log("[cmd] response complete cmd=0x91 result=33")
                             awaitPower()
+                            consoleConfirmed = true
                         }
                     }
                     0x92 -> responseBody = body

@@ -44,10 +44,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.garlictransfer.android.R
+import com.garlictransfer.android.session.ConsoleLan
 import com.garlictransfer.android.ui.components.EmptyState
 import com.garlictransfer.android.ui.components.SectionCard
 import com.garlictransfer.core.DiscoveredConsole
 import com.garlictransfer.core.ddp.Ddp
+import com.garlictransfer.core.ddp.LanRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,6 +61,7 @@ data class DiscoverUiState(
     val manualIp: String = "",
     val searchedOnce: Boolean = false,
     val error: String? = null,
+    val networkInfo: String? = null,
 )
 
 class DiscoverViewModel(application: Application) : AndroidViewModel(application) {
@@ -80,26 +83,58 @@ class DiscoverViewModel(application: Application) : AndroidViewModel(application
         if (ui.searching) return
         val context = getApplication<Application>()
         viewModelScope.launch {
-            ui = ui.copy(searching = true, sweeping = false, error = null)
+            ui = ui.copy(searching = true, sweeping = false, error = null, networkInfo = null)
             try {
+                val errors = linkedSetOf<String>()
+                val report: (Exception) -> Unit = { failure ->
+                    if (errors.size < 2) errors.add((failure.message ?: failure.javaClass.simpleName).take(160))
+                }
+                val routes = ConsoleLan.routes(context)
+                val manual = target?.trim()?.takeIf { it.isNotEmpty() }
+                val addresses = routes.map { it.localIp }
+                val route = manual?.let { ConsoleLan.select(routes, it) ?: routes.firstOrNull() }
                 val found = withContext(Dispatchers.IO) {
                     withMulticastLock {
-                        if (!target.isNullOrBlank()) {
-                            Ddp.discover(timeoutMs = 3000, routes = listOf("" to target.trim()))
+                        if (manual != null) {
+                            val ip = LanRoute.ipv4(manual)
+                            require(ip != null && !ip.isLoopbackAddress && manual !in addresses &&
+                                routes.none { it.broadcast == manual }) { context.getString(R.string.lan_invalid_ip) }
+                            Ddp.discoverHosts(listOf(manual), network = route, onError = report)
                         } else {
                             val known = KnownConsoles.load(context)
-                            val first = (Ddp.discover(timeoutMs = 3000) + Ddp.discoverHosts(known, timeoutMs = 1500))
-                                .distinctBy { it.host }
+                            val first = if (routes.isEmpty()) {
+                                Ddp.discover(timeoutMs = 3000, onError = report) +
+                                    Ddp.discoverHosts(known, timeoutMs = 1500, onError = report)
+                            } else routes.flatMap { lan ->
+                                val targets = (listOfNotNull(lan.broadcast, "255.255.255.255") +
+                                    known.filter(lan::containsPeer)).distinct()
+                                Ddp.discover(timeoutMs = 2400, routes = targets.map { lan.localIp to it },
+                                    network = lan, onError = report)
+                            }
                             first.ifEmpty {
                                 ui = ui.copy(sweeping = true)
-                                Ddp.discoverHosts(Ddp.sweepTargets(KnownConsoles.localIpv4()), timeoutMs = 3000)
+                                val local = addresses.ifEmpty { KnownConsoles.localIpv4() }
+                                val fallback = routes.firstOrNull()
+                                val hosts = Ddp.sweepTargets(local)
+                                val candidates = if (fallback != null && hosts.any(fallback::containsPeer)) {
+                                    hosts.filter(fallback::containsPeer)
+                                } else hosts
+                                Ddp.discoverHosts(candidates, network = fallback, onError = report)
                             }
                         }
                     }
-                }
-                KnownConsoles.remember(context, found.map { it.host })
-                val merged = (found + ui.consoles).distinctBy { it.host }
-                ui = ui.copy(searching = false, sweeping = false, consoles = merged, searchedOnce = true)
+                }.filter { Ddp.isPs5(it) && it.host !in addresses }.distinctBy { it.host }
+                KnownConsoles.remember(context, found)
+                val merged = if (manual == null) found else found + ui.consoles.filterNot { it.host == manual }
+                val info = (route?.let { listOf(it) } ?: routes).joinToString(" · ", transform = ConsoleLan::describe)
+                ui = ui.copy(searching = false, sweeping = false, consoles = merged, searchedOnce = true,
+                    networkInfo = info.takeIf { it.isNotBlank() },
+                    error = when {
+                        found.isNotEmpty() -> null
+                        errors.isNotEmpty() -> context.getString(R.string.lan_send_error, errors.joinToString("\n"))
+                        manual != null -> context.getString(R.string.lan_unreachable, manual)
+                        else -> null
+                    })
             } catch (failure: Exception) {
                 ui = ui.copy(
                     searching = false,
@@ -203,6 +238,9 @@ fun DiscoverScreen(onOpenConsole: (DiscoveredConsole) -> Unit, onOpenHelp: () ->
         if (ui.searching) {
             item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
         }
+        ui.networkInfo?.let { info ->
+            item { Text(info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
         items(ui.consoles, key = { it.host }) { console ->
             ConsoleCard(console = console, onClick = { onOpenConsole(console) })
         }
@@ -276,10 +314,28 @@ object KnownConsoles {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "")
             .orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
-    fun remember(context: Context, hosts: List<String>) {
-        if (hosts.isEmpty()) return
-        val merged = (hosts + load(context)).distinct().take(LIMIT)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, merged.joinToString(",")).apply()
+    fun identities(context: Context): Map<String, String> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return buildMap {
+            for (host in load(context)) {
+                val id = prefs.getString("id_$host", null) ?: continue
+                if (id !in this) put(id, host)
+            }
+        }
+    }
+
+    @Synchronized
+    fun remember(context: Context, consoles: List<DiscoveredConsole>) {
+        val valid = consoles.filter { Ddp.isPs5(it) && LanRoute.ipv4(it.host) != null }
+        if (valid.isEmpty()) return
+        val previous = load(context)
+        val merged = (valid.map { it.host } + previous).distinct().take(LIMIT)
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        for (old in previous - merged.toSet()) editor.remove("id_$old")
+        for (console in valid) {
+            if (console.host in merged) editor.putString("id_${console.host}", console.hostId.uppercase())
+        }
+        editor.putString(KEY, merged.joinToString(",")).apply()
     }
 
     fun localIpv4(): List<String> = runCatching {

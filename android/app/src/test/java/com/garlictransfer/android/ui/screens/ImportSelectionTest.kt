@@ -1,6 +1,7 @@
 package com.garlictransfer.android.ui.screens
 
 import com.garlictransfer.android.R
+import com.garlictransfer.android.settings.ListenerMode
 import com.garlictransfer.core.ConsoleUser
 import com.garlictransfer.core.EntryKind
 import com.garlictransfer.core.SaveEntry
@@ -69,6 +70,10 @@ class ImportSelectionTest {
         assertFalse(target.copy(manual = false, allowNew = true).ready)
         assertEquals(R.string.upload_new_hint, target.problem)
         assertTrue(target.copy(allowNew = true).ready)
+        val offline = target.copy(allowNew = true, listener = ListenerMode.HIGH)
+        assertTrue(offline.ready)
+        assertNull(offline.fileIssue)
+        assertEquals(UploadField.HOST, offline.transferIssue?.field)
         assertFalse(target.copy(allowNew = true, manualOwner = "123").ready)
         assertFalse(target.copy(allowNew = true).toggleImports(batch, setOf(valid)).ready)
     }

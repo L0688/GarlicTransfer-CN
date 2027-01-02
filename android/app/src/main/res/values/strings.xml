@@ -33,7 +33,26 @@
     <string name="console_downloaded">Downloaded</string>
     <string name="console_pair">Pair this PS5 once (experimental)</string>
     <string name="console_pair_cancel">Cancel pairing</string>
-    <string name="console_pair_hint">Pairing listens on the transfer ports; on most devices that needs the same root access as uploading.</string>
+    <string name="console_pair_hint">Pairing is optional. A PSN account ID also works for browsing and downloading. Rootless pairing requires PS5 support for high ports.</string>
+    <string name="mode_title">Transfer mode</string>
+    <string name="mode_auto">Auto</string>
+    <string name="mode_rootless">Rootless (beta)</string>
+    <string name="mode_root">Root compatibility</string>
+    <string name="mode_standard">Standard ports (no root)</string>
+    <string name="mode_auto_hint">Use standard ports when available. Pairing and uploads use experimental high ports when needed. The app will not request root.</string>
+    <string name="mode_rootless_hint">The phone listens on TCP 11004/11005 and UDP 11006. Some PS5 firmware may reject high ports. Downloads still use PS5 ports 1004–1006.</string>
+    <string name="mode_root_hint">When standard ports are blocked, pairing and uploads request root to lower the port threshold or redirect traffic temporarily. The app restores the settings afterwards.</string>
+    <string name="lan_check">Check LAN and phone ports</string>
+    <string name="lan_checking">Checking…</string>
+    <string name="lan_ports_ok">High ports are available on the phone. The PS5 connection is untested.</string>
+    <string name="lan_no_route">No Wi-Fi or Ethernet connection on the PS5 subnet. Check both IP addresses.</string>
+    <string name="lan_invalid_ip">Enter the local IPv4 address of the target PS5.</string>
+    <string name="lan_target">Target PS5 IPv4 address</string>
+    <string name="lan_confirm">Rootless upload (experimental)\nTarget PS5  %1$s\nHost ID  %2$s</string>
+    <string name="lan_unreachable">No reply from %1$s. Check the IP and make sure the PS5 is on its home screen.</string>
+    <string name="lan_send_error">Could not send the LAN discovery request. %1$s</string>
+    <string name="lan_pair_wait">[Rootless] Waiting for %1$s. Select GarlicTransfer Pairing on the PS5.</string>
+    <string name="lan_upload_wait">[Rootless] Waiting for %1$s. Announcements stop after 5 minutes without a connection.</string>
     <string name="console_account_invalid">Enter a nonzero 64-bit PSN account ID in decimal, 16 hexadecimal digits or complete Base64 ending in =.</string>
     <string name="console_identity_account_support">Paste decimal, 16 hexadecimal digits or Base64. Digits alone are decimal. Prefix numeric hex with 0x.</string>
     <string name="console_done">Session closed. The console is rebooting. Browse again when it is back on its home screen.</string>
@@ -49,7 +68,7 @@
     <string name="console_kind_media">Media</string>
     <string name="console_kind_other">Miscellaneous</string>
     <string name="garlic_key_missing">No GarlicSaves key yet. Open Settings and tap Connect GarlicSaves, then try again.</string>
-    <string name="pair_needs_root">This device does not let apps listen on ports 1004 and 1006 without root (Android reserves ports below 1024). Pairing is optional: browse with the owner\'s PSN account ID instead, or pair once with root.</string>
+    <string name="pair_needs_root">Root access was denied in compatibility mode. Select Rootless in Settings or browse and download with your PSN account ID.</string>
     <string name="console_select_none">Select none</string>
     <string name="console_selected_count">%1$d of %2$d selected</string>
     <string name="console_header_details">Firmware %1$s · Console ID %2$s</string>
@@ -69,7 +88,6 @@
     <string name="library_imported">Save file replaced.</string>
     <string name="library_exported">Exported to the chosen folder.</string>
 
-    <string name="upload_banner">No root found on this device. Uploading needs root because Android blocks ports below 1024. Downloading saves works without root.</string>
     <string name="upload_banner_root_found">Root found, but this app does not have it yet. Tap Grant root, then allow GarlicTransfer in Magisk (or KernelSU / APatch).</string>
     <string name="upload_banner_root_granted">Root granted: the app opens ports 1004–1006 when the upload starts, and closes them after.</string>
     <string name="root_grant">Grant root</string>
@@ -93,12 +111,11 @@
     <string name="upload_no_users">No users in this profile. Get users from the PS5 again.</string>
 
     <string name="root_dialog_title">Root access required</string>
-    <string name="root_dialog_body">Upload turns this device into the transfer source. The console connects back on TCP 1004 and TCP 1005, and discovery listens on UDP 1006 — ports below 1024, which Android reserves. On most devices this needs root (Magisk/KernelSU): GarlicTransfer will run sysctl -w net.ipv4.ip_unprivileged_port_start=1004 as root so only the transfer ports are opened, and restore it afterwards. Without root, the transfer can only proceed if your kernel already allows low ports.</string>
+    <string name="root_dialog_body">Compatibility mode needs TCP 1004/1005 and UDP 1006. The app will use root to lower the system port threshold to 1004 or redirect these ports, then restore the settings.</string>
     <string name="root_dialog_continue">Continue with root</string>
-    <string name="root_dialog_try">Try without root</string>
     <string name="root_dialog_dont_show">Don\'t show again</string>
     <string name="root_not_available">Root was refused or not answered, and no root app was found (Magisk, KernelSU, APatch). If this phone or virtual machine turns root on in its own settings, allow it there for GarlicTransfer, then tap Grant root again. For help, copy the log: it says what su answered.</string>
-    <string name="root_open_failed">Root is granted, but this phone cannot open the PS5 ports: its kernel has no ip_unprivileged_port_start setting, and iptables could not redirect the ports either. Uploads cannot work on this phone (downloads still work): use the PC app to upload, and copy the log (Technical details) for help.</string>
+    <string name="root_open_failed">Root compatibility could not open or redirect the standard ports. Try Rootless and check the LAN and phone ports in Settings.</string>
     <string name="cancel">Cancel</string>
 
     <string name="settings_title">Transfer settings</string>
@@ -140,7 +157,7 @@
     <string name="help_title">How to use GarlicTransfer</string>
     <string name="help_intro">Copy saves between your PS5 and this phone, without jailbreaking the PS5. The first time, follow the steps in order.</string>
     <string name="help_need_title">What you need</string>
-    <string name="help_need_body">• This phone and the PS5 on the same Wi-Fi.\n• The PS5 on its home screen, with its user signed in to PSN.\n• A GarlicSaves key: Settings → Connect GarlicSaves. Free transfers currently allow 15 PPR requests per rolling 12 hours. The shared queue holds up to 500 waiting save jobs.\n• Priority plans on GarlicSaves cost $5 monthly, $15 for 120 days or $39.99 for 365 days. Each includes 25 GB of cloud backups. Personal Priority allows up to 15 jobs per minute including PPR, with 2 active save jobs.\n• Downloads and offline checks work without root. Opening ports during a transfer may require root.</string>
+    <string name="help_need_body">• This phone and the PS5 on the same LAN.\n• The PS5 on its home screen, with its user signed in to PSN.\n• A GarlicSaves key: Settings → Connect GarlicSaves. Free transfers currently allow 15 PPR requests per rolling 12 hours. The shared queue holds up to 500 waiting save jobs.\n• Priority plans on GarlicSaves cost $5 monthly, $15 for 120 days or $39.99 for 365 days. Each includes 25 GB of cloud backups. Personal Priority allows up to 15 jobs per minute including PPR, with 2 active save jobs.\n• Downloads and offline checks work without root. Auto mode never requests root. Pairing and uploading over high ports are experimental.</string>
     <string name="help_find_title">Find your PS5</string>
     <string name="help_find_body">① Tap Discover consoles.\n② Not found? Type the PS5 IP address (on the PS5: Settings → Network → Connection status → IPv4 address), then tap Add.\n③ Tap your PS5.</string>
     <string name="help_browse_title">Download saves</string>
@@ -148,9 +165,9 @@
     <string name="help_library_title">Your saves</string>
     <string name="help_library_body">1. Import files, ZIPs or folders. Choose individual files or import them all without downloading anything first.\n2. Open an import to replace a member or choose downloaded slots. Export your saves before uninstalling.\n3. Encryption and decryption require authorized GarlicSaves access. Review all files before confirming each batch.</string>
     <string name="help_upload_title">Upload saves to PS5</string>
-    <string name="help_upload_body">1. On Upload, expand an import and choose files. Check selected files works offline.\n2. Enter the PSN ID and tap Get users from PS5, or choose a local user from an existing profile. Verify the game ID.\n3. Download all existing saves first. For a new game, confirm sending just the selected images. Player and settings files need separate consent.\n4. Verify the offline snapshot, back up and confirm before starting. Opening ports may need root.\n5. On PS5 go to Settings → System → System Software → Data Transfer → Continue → GarlicTransfer.</string>
+    <string name="help_upload_body">1. On Upload, expand an import and choose files. Check selected files works offline.\n2. Enter the PSN ID and tap Get users from PS5, or choose a local user from an existing profile. Verify the game ID.\n3. Download all existing saves first. For a new game, confirm sending just the selected images. Player and settings files need separate consent.\n4. Verify the offline snapshot, back up and confirm before starting. For a rootless upload, verify the IP and host ID of the target PS5.\n5. On PS5 go to Settings → System → System Software → Data Transfer → Continue → GarlicTransfer.</string>
     <string name="help_trouble_title">Something is wrong?</string>
-    <string name="help_trouble_body">• Stuck on “Waking … for Data Transfer”, then “Retrying”: Check your remaining PPR allowance in your GarlicSaves account. If the service is busy, try again later.\n• The PS5 is not found: same Wi-Fi? In a phone VM (Anderium, Waydroid…), type the PS5 IP address.\n• “Port blocked” even with root: choose root when prompted after confirming the transfer, then allow the app in your root manager.\n• Result 0x6: the PS5 user is not signed in to PSN.\n• “Root was refused or not answered”: KernelSU and APatch never show a popup, turn the app on in their Superuser tab. In Magisk → Settings, Superuser access must allow apps and Automatic response must be Prompt.\n• Older phones (“no ip_unprivileged_port_start setting”): the app sends the ports through iptables instead. If that fails too, uploads cannot work on this phone: use the PC app.\n• Asking for help: tick Technical details above the log, then Copy log.</string>
+    <string name="help_trouble_body">• Stuck on “Waking … for Data Transfer”, then “Retrying”: Check your remaining PPR allowance in your GarlicSaves account. If the service is busy, try again later.\n• The PS5 is not found: same Wi-Fi? In a phone VM (Anderium, Waydroid…), type the PS5 IP address.\n• If the PS5 cannot find the phone, check the LAN and phone ports in Settings and check router isolation. If the PS5 rejects high ports, select Root compatibility.\n• Result 0x6: the PS5 user is not signed in to PSN.\n• “Root was refused or not answered”: KernelSU and APatch never show a popup, turn the app on in their Superuser tab. In Magisk → Settings, Superuser access must allow apps and Automatic response must be Prompt.\n• Older phones (“no ip_unprivileged_port_start setting”): the app sends the ports through iptables instead. If that fails, try Rootless.\n• Asking for help: tick Technical details above the log, then Copy log.</string>
     <string name="root_denied_magisk">Magisk refused or did not answer. In Magisk → Superuser, turn GarlicTransfer on if it is listed. In Magisk → Settings, Superuser access must allow apps, and Automatic response must be Prompt. Then tap Grant root again.</string>
     <string name="root_denied_manual">%1$s never shows a popup: open %1$s → Superuser, turn GarlicTransfer on, then tap Grant root again.</string>
     <string name="settings_pair_wait">Pairing waits up to</string>
@@ -200,7 +217,7 @@
     <string name="session_identity_pairing">Power request identity: paired console</string>
     <string name="session_identity_metadata">Power request identity: existing metadata</string>
     <string name="session_no_single_owner">metadata.db has no single online user to identify</string>
-    <string name="session_pair_listening">[Pairing] Pairing listener started; select “GarlicTransfer Pairing” on the PS5</string>
+    <string name="session_pair_listening">[Pairing] Preparing the listener. Select GarlicTransfer Pairing on the PS5.</string>
     <string name="session_pair_ports_open">[Pairing] Opened ports 1004–1006 with root until pairing ends</string>
     <string name="session_pair_saved">[Pairing] Saved pairing for this PS5; go back to its home screen, then browse saves</string>
     <string name="session_pair_cancelled">[Pairing] Cancelled</string>

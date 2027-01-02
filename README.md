@@ -293,9 +293,10 @@ First run `python build/bundle_windows_python.py` on Windows or `python3 build/b
 
 A native Kotlin/Android port lives in [`android/`](android/README.md): a pure-Kotlin
 protocol library (`:core`, JVM-tested against an emulated console on loopback) plus a
-Jetpack Compose app (`:app`). Upload on Android needs root for the low port bindings
-(TCP 1004/1005, UDP 1006) — the app says so and can lower the port floor via `sysctl`
-through libsu. Build with `cd android && ./gradlew :app:assembleDebug`.
+Jetpack Compose app (`:app`). Downloads work without root. Pairing and uploads offer
+experimental high ports and an optional root compatibility mode. See the
+[Android transfer modes](android/README.md#transfer-modes) before trying a console.
+Build with `cd android && ./gradlew :app:assembleDebug`.
 
 ## Title data
 

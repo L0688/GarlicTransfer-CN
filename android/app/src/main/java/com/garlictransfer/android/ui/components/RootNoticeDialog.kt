@@ -24,7 +24,6 @@ import com.garlictransfer.android.R
 @Composable
 fun RootNoticeDialog(
     onContinueWithRoot: (dontShowAgain: Boolean) -> Unit,
-    onTryWithoutRoot: (dontShowAgain: Boolean) -> Unit,
     onCancel: () -> Unit,
 ) {
     var dontShowAgain by remember { mutableStateOf(false) }
@@ -50,12 +49,7 @@ fun RootNoticeDialog(
             }
         },
         dismissButton = {
-            Row {
-                TextButton(onClick = { onTryWithoutRoot(dontShowAgain) }) {
-                    Text(stringResource(R.string.root_dialog_try))
-                }
-                TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
-            }
+            TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
         },
     )
 }

@@ -18,6 +18,10 @@ object Ddp {
     private const val POLL_INTERVAL_MS = 200
     private val lineSplit = Regex("\r?\n")
     private val firmwareHex = Regex("[0-9a-fA-F]{8}")
+    private val hostHex = Regex("[0-9a-fA-F]{12}")
+
+    fun isPs5(console: DiscoveredConsole): Boolean =
+        console.type.equals("PS5", true) && hostHex.matches(console.hostId) && firmwareHex.matches(console.firmware)
 
     /**
      * Broadcasts/directs SRCH probes and collects consoles until [timeoutMs] elapses.
@@ -28,6 +32,8 @@ object Ddp {
         port: Int = DEFAULT_PORT,
         broadcastAddress: String = "255.255.255.255",
         routes: List<Pair<String, String>> = emptyList(),
+        network: LanRoute? = null,
+        onError: (Exception) -> Unit = {},
     ): List<DiscoveredConsole> {
         val effectiveRoutes = routes.ifEmpty { listOf("" to broadcastAddress) }
         val probe = SRCH.toByteArray(Charsets.US_ASCII)
@@ -38,10 +44,12 @@ object Ddp {
                 try {
                     socket.broadcast = true
                     socket.soTimeout = POLL_INTERVAL_MS
-                    socket.bind(if (bind.isEmpty()) InetSocketAddress(0) else InetSocketAddress(bind, 0))
+                    if (network == null) socket.bind(if (bind.isEmpty()) InetSocketAddress(0) else InetSocketAddress(bind, 0))
+                    else network.bind(socket)
                     socket.send(DatagramPacket(probe, probe.size, InetAddress.getByName(target), port))
                 } catch (failure: Exception) {
                     runCatching { socket.close() }
+                    onError(failure)
                     continue
                 }
                 sockets.add(socket)
@@ -58,7 +66,7 @@ object Ddp {
                             break
                         }
                         val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                        if (text.startsWith("HTTP/1.1")) {
+                        if (text.startsWith("HTTP/1.1 200")) {
                             val host = packet.address?.hostAddress ?: continue
                             consoles[host] = parseConsole(text, host)
                         }
@@ -80,33 +88,37 @@ object Ddp {
         hosts: List<String>,
         timeoutMs: Int = 3000,
         port: Int = DEFAULT_PORT,
+        network: LanRoute? = null,
+        onError: (Exception) -> Unit = {},
     ): List<DiscoveredConsole> {
         if (hosts.isEmpty()) return emptyList()
         val probe = SRCH.toByteArray(Charsets.US_ASCII)
         val consoles = LinkedHashMap<String, DiscoveredConsole>()
         DatagramSocket(null).use { socket ->
             socket.soTimeout = POLL_INTERVAL_MS
-            socket.bind(InetSocketAddress(0))
-            val receive = {
-                while (true) {
-                    val packet = DatagramPacket(ByteArray(RECEIVE_BUFFER_SIZE), RECEIVE_BUFFER_SIZE)
-                    try {
-                        socket.receive(packet)
-                    } catch (timeout: SocketTimeoutException) {
-                        break
-                    }
-                    val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                    val host = packet.address?.hostAddress ?: continue
-                    if (text.startsWith("HTTP/1.1")) consoles[host] = parseConsole(text, host)
-                }
-            }
+            if (network == null) socket.bind(InetSocketAddress(0)) else network.bind(socket)
+            val expected = hosts.toHashSet()
             for ((index, host) in hosts.withIndex()) {
-                runCatching { socket.send(DatagramPacket(probe, probe.size, InetAddress.getByName(host), port)) }
+                try {
+                    socket.send(DatagramPacket(probe, probe.size, InetAddress.getByName(host), port))
+                } catch (failure: Exception) {
+                    onError(failure)
+                }
                 // A short pause every 64 probes keeps the Wi-Fi queue and NAT tables happy.
                 if (index % 64 == 63) Thread.sleep(15)
             }
             val deadline = System.nanoTime() + timeoutMs.toLong() * 1_000_000L
-            while (System.nanoTime() < deadline) receive()
+            while (System.nanoTime() < deadline && consoles.size < expected.size) {
+                val packet = DatagramPacket(ByteArray(RECEIVE_BUFFER_SIZE), RECEIVE_BUFFER_SIZE)
+                try {
+                    socket.receive(packet)
+                } catch (_: SocketTimeoutException) {
+                    continue
+                }
+                val host = packet.address?.hostAddress ?: continue
+                val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                if (host in expected && text.startsWith("HTTP/1.1 200")) consoles[host] = parseConsole(text, host)
+            }
         }
         return consoles.values.toList()
     }
@@ -139,20 +151,24 @@ object Ddp {
      * SRCH (+ LAUNCH4 unless [skipLaunch]) against one host; returns the raw discovery response.
      * A LAUNCH4 timeout is tolerated (the existing Data Transfer listener is reused).
      */
-    fun launchConsole(host: String, port: Int = DEFAULT_PORT, skipLaunch: Boolean = false, timeoutMs: Int = 5000): String {
+    fun launchConsole(
+        host: String, port: Int = DEFAULT_PORT, skipLaunch: Boolean = false, timeoutMs: Int = 5000,
+        network: LanRoute? = null, expectedHostId: String? = null,
+    ): String {
         val target = InetAddress.getByName(host)
-        val socket = DatagramSocket()
+        val socket = DatagramSocket(null)
         try {
-            socket.soTimeout = timeoutMs
+            if (network == null) socket.bind(InetSocketAddress(0)) else network.bind(socket)
             val probe = SRCH.toByteArray(Charsets.US_ASCII)
             socket.send(DatagramPacket(probe, probe.size, target, port))
-            val discovery = receiveText(socket)
-            if (!discovery.startsWith("HTTP/1.1 200")) throw DtException("discovery failed: $discovery")
+            val discovery = receiveText(socket, target, timeoutMs)
+            if (!discovery.startsWith("HTTP/1.1 200")) throw DtException("discovery failed: ${discovery.take(40)}")
+            if (expectedHostId != null && !expectedHostId.equals(field(discovery, "host-id"), true)) throw ConsoleMismatch()
             if (skipLaunch) return discovery
             val launch = LAUNCH4.toByteArray(Charsets.US_ASCII)
             socket.send(DatagramPacket(launch, launch.size, target, port))
             val launchResponse = try {
-                receiveText(socket)
+                receiveText(socket, target, timeoutMs)
             } catch (timeout: SocketTimeoutException) {
                 return discovery
             }
@@ -205,9 +221,25 @@ object Ddp {
         )
     }
 
-    private fun receiveText(socket: DatagramSocket): String {
-        val packet = DatagramPacket(ByteArray(RECEIVE_BUFFER_SIZE), RECEIVE_BUFFER_SIZE)
-        socket.receive(packet)
-        return String(packet.data, 0, packet.length, Charsets.UTF_8)
+    fun verify(
+        network: LanRoute, host: String, expectedHostId: String?, port: Int = DEFAULT_PORT, timeoutMs: Int = 2500,
+    ): VerifiedConsole {
+        require(network.containsPeer(host))
+        val response = launchConsole(host, port, true, timeoutMs, network, expectedHostId)
+        val console = parseConsole(response, host)
+        if (!isPs5(console) || !field(response, "host-type").equals("PS5", true)) throw ConsoleMismatch()
+        return VerifiedConsole(network, console)
+    }
+
+    private fun receiveText(socket: DatagramSocket, target: InetAddress, timeoutMs: Int): String {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) throw SocketTimeoutException("No response from the selected PS5")
+            socket.soTimeout = (remaining / 1_000_000L).coerceAtLeast(1L).toInt()
+            val packet = DatagramPacket(ByteArray(RECEIVE_BUFFER_SIZE), RECEIVE_BUFFER_SIZE)
+            socket.receive(packet)
+            if (packet.address == target) return String(packet.data, 0, packet.length, Charsets.UTF_8)
+        }
     }
 }

@@ -17,10 +17,11 @@ import com.garlictransfer.android.R
 import com.garlictransfer.android.db.AndroidSqlDbFactory
 import com.garlictransfer.android.root.PortLease
 import com.garlictransfer.android.root.PortMode
-import com.garlictransfer.android.root.Ports
-import com.garlictransfer.android.root.RootHelper
+import com.garlictransfer.android.session.ConsoleLan
 import com.garlictransfer.android.session.TransferLocks
 import com.garlictransfer.android.settings.AppSettings
+import com.garlictransfer.android.settings.ListenerMode
+import com.garlictransfer.android.settings.ListenerPorts
 import com.garlictransfer.core.UploadConfig
 import com.garlictransfer.core.localsaves.UploadSnapshot
 import com.garlictransfer.core.oracle.HtosDeriver
@@ -118,21 +119,32 @@ class UploadService : Service() {
             snapshot.verify(AndroidSqlDbFactory, prepared.user.id, snapshot.entryIds)
             if (stopping.get()) return
             UploadController.appendLog(getString(R.string.upload_metadata_ready, snapshot.entryIds.size, prepared.user.name))
-            // Older kernels: root redirects 1004-1006 to high ports (RootHelper.openPorts).
-            val redirect = UploadController.portMode == PortMode.REDIRECT
+            val target = prepared.target?.let { console ->
+                ConsoleLan.verify(this, console.host, console.hostId, console.firmware)
+            }
+            if (stopping.get()) return
+            val ports = when (prepared.listener) {
+                ListenerMode.HIGH -> ListenerPorts.HIGH
+                ListenerMode.STANDARD -> ListenerPorts.STANDARD
+                ListenerMode.ROOT -> when (checkNotNull(UploadController.portMode)) {
+                    PortMode.REDIRECT -> ListenerPorts.REDIRECT
+                    PortMode.STOCK -> ListenerPorts.STANDARD
+                }
+            }
+            if (target != null) {
+                UploadController.appendLog(getString(R.string.lan_upload_wait, target.console.host))
+                UploadController.appendLog("[lan] ${ConsoleLan.describe(target.route)} TCP ${ports.command}/${ports.data} UDP ${ports.discovery}")
+            }
             val config = UploadConfig(
                 metadataPath = snapshot.metadata.absolutePath,
                 assetsPath = snapshot.assets.absolutePath,
                 manifestPath = snapshot.manifest.absolutePath,
-                commandPort = if (redirect) RootHelper.REDIRECT_COMMAND_PORT else Ports.COMMAND_PORT,
-                dataPort = if (redirect) RootHelper.REDIRECT_DATA_PORT else Ports.DATA_PORT,
-                discoveryPort = if (redirect) RootHelper.REDIRECT_DISCOVERY_PORT else Ports.DISCOVERY_PORT,
-                // Redirected by iptables: the PS5 still connects to 1004.
-                advertisedCommandPort = if (redirect) Ports.COMMAND_PORT else null,
-                replyPort = if (redirect) RootHelper.REDIRECT_REPLY_PORT else null,
+                commandPort = ports.command, dataPort = ports.data, discoveryPort = ports.discovery,
+                advertisedCommandPort = ports.advertisedCommand, replyPort = ports.reply,
+                highPortTarget = target, expectedHostId = target?.console?.hostId,
                 oracleHost = settings.oracleHost,
                 oraclePort = settings.oraclePort,
-                systemVersion = settings.systemVersion,
+                systemVersion = target?.console?.firmware ?: settings.systemVersion,
                 useLocalPsk = false,
                 advertiseGlobalIpv6 = settings.uploadGlobalIpv6,
             )
@@ -143,14 +155,12 @@ class UploadService : Service() {
             }
             val newServer = UploadServer(config, AndroidSqlDbFactory, UploadController.listener(this), deriver)
             synchronized(this) {
-                if (stopping.get()) return
+                if (stopping.get() || activeSnapshot !== snapshot) return
                 UploadController.attach(newServer)
+                newServer.start()
             }
-            newServer.start()
-            // Stopped while it was starting: nothing may stay open.
-            if (stopping.get()) UploadController.stopServer()
         } catch (failure: Exception) {
-            if (stopping.get()) return
+            if (synchronized(this) { stopping.get() || activeSnapshot !== prepared.snapshot }) return
             UploadController.appendLog(getString(R.string.log_error, failure.message ?: failure.javaClass.simpleName))
             UploadController.setState(UploadState.Error(failure.message ?: getString(R.string.upload_server_failed)))
         }

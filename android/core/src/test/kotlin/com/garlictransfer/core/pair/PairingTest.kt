@@ -1,6 +1,9 @@
 package com.garlictransfer.core.pair
 
 import com.garlictransfer.core.DtException
+import com.garlictransfer.core.DiscoveredConsole
+import com.garlictransfer.core.ddp.LanRoute
+import com.garlictransfer.core.ddp.VerifiedConsole
 import com.garlictransfer.core.PairingOptions
 import com.garlictransfer.core.TransferEvent
 import com.garlictransfer.core.TransferListener
@@ -135,6 +138,66 @@ class PairingTest {
         thread.join(2_000)
         assertFalse(thread.isAlive)
         assertThrows(Pairing.Stopped::class.java) { stop.sleep(1) }
+    }
+
+    @Test
+    fun `high port pairing announces only to the selected console and frees its listener`() {
+        val route = LanRoute(requireNotNull(LanRoute.ipv4("127.0.0.2")), 8, "lo")
+        val base = options()
+        val console = DiscoveredConsole(base.ps5Ip, "Test", "PS5", base.hostId, base.systemVersion, "1004", "", "")
+        val opts = base.copy(highPortTarget = VerifiedConsole(route, console))
+        val events = Events()
+        val stop = Pairing.Stop()
+        val run = runPair(opts, listener = events, stop = stop)
+        try {
+            assertTrue(events.waitFor { it is TransferEvent.Status })
+            DatagramSocket(0, InetAddress.getByName(opts.ps5Ip)).use { peer ->
+                val search = "SRCH * HTTP/1.1\n".toByteArray()
+                peer.send(DatagramPacket(search, search.size, route.local, opts.discoveryPort))
+                peer.soTimeout = 2500
+                val packet = DatagramPacket(ByteArray(512), 512)
+                repeat(2) {
+                    peer.receive(packet)
+                    assertEquals(route.local, packet.address)
+                    assertEquals(opts.discoveryPort, packet.port)
+                    val text = String(packet.data, 0, packet.length)
+                    assertTrue(text.contains("host-request-port:${opts.commandPort}\n"))
+                    assertTrue(text.contains("host-name:GarlicTransfer Pairing"))
+                }
+            }
+            FakeConsole(route.localIp, opts.commandPort).use { client ->
+                client.handshake()
+                client.request(0x91, ByteArray(88) { it.toByte() })
+                assertEquals(-1, client.socket.getInputStream().read())
+            }
+            awaitFinished(run)
+            assertNull(run.error.get())
+            assertArrayEquals(ByteArray(32) { it.toByte() }, run.result.get()!!.readBytes())
+            DatagramSocket(opts.discoveryPort, route.local).close()
+        } finally {
+            stop.stop()
+        }
+    }
+
+    @Test
+    fun `cancelling a high port pairing releases both listeners without saving a prefix`() {
+        val route = LanRoute(requireNotNull(LanRoute.ipv4("127.0.0.2")), 8, "lo")
+        val base = options(duration = 300)
+        val console = DiscoveredConsole(base.ps5Ip, "Test", "PS5", base.hostId, base.systemVersion, "1004", "", "")
+        val opts = base.copy(highPortTarget = VerifiedConsole(route, console))
+        val events = Events()
+        val stop = Pairing.Stop()
+        val run = runPair(opts, listener = events, stop = stop)
+        try {
+            assertTrue(events.waitFor { it is TransferEvent.Status })
+        } finally {
+            stop.stop()
+        }
+        awaitFinished(run)
+        assertTrue(run.error.get() is Pairing.Stopped)
+        assertFalse(File(opts.prefixPath).exists())
+        DatagramSocket(opts.discoveryPort, route.local).close()
+        java.net.ServerSocket(opts.commandPort, 1, route.local).close()
     }
 
     @Test

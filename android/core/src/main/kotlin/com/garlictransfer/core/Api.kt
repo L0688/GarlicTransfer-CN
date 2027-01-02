@@ -1,5 +1,7 @@
 package com.garlictransfer.core
 
+import com.garlictransfer.core.ddp.VerifiedConsole
+
 open class DtException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 data class DiscoveredConsole(
@@ -106,6 +108,7 @@ data class UploadConfig(
      * search would otherwise come back from the broadcast address.
      */
     val replyPort: Int? = null,
+    val highPortTarget: VerifiedConsole? = null,
 )
 
 data class PairingOptions(
@@ -123,4 +126,5 @@ data class PairingOptions(
     val advertisedCommandPort: Int? = null,
     /** Same as [UploadConfig.replyPort], for pairing. */
     val replyPort: Int? = null,
+    val highPortTarget: VerifiedConsole? = null,
 )

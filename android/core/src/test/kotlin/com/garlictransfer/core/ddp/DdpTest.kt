@@ -75,6 +75,41 @@ class DdpTest {
     }
 
     @Test
+    fun `verification sends SRCH on the selected address and rejects reallocated IPs`() {
+        val responder = startResponder()
+        val source = checkNotNull(LanRoute.ipv4("127.0.0.2"))
+        val ports = mutableListOf<Int>()
+        val route = LanRoute(source, 8, "lo", bindDatagram = { socket ->
+            assertEquals(source, socket.localAddress)
+            ports += socket.localPort
+        })
+        val result = Ddp.verify(route, "127.0.0.1", "5c843cc6d727", responder.localPort)
+        assertEquals("5C843CC6D727", result.console.hostId)
+        assertEquals("127.0.0.1", result.peer.hostAddress)
+        assertEquals(1, ports.size)
+        assertTrue(ports.single() >= 1024 && ports.single() != responder.localPort)
+        assertThrows<ConsoleMismatch> { Ddp.verify(route, "127.0.0.1", "FFFFFFFFFFFF", responder.localPort) }
+        assertThrows<IllegalArgumentException> { Ddp.verify(route, "192.168.0.20", null, responder.localPort) }
+        assertEquals(2, ports.size)
+    }
+
+    @Test
+    fun `a route uses the link prefix and rejects nonlocal and reserved addresses`() {
+        val route = LanRoute(checkNotNull(LanRoute.ipv4("192.168.5.130")), 23, "wifi")
+        assertEquals("192.168.5.255", route.broadcast)
+        assertTrue(route.containsPeer("192.168.4.255"))
+        assertTrue(route.containsPeer("192.168.5.0"))
+        for (host in listOf("192.168.4.0", "192.168.5.255", "192.168.6.1", "192.168.5.130", "127.0.0.1",
+            "224.0.0.1", "255.255.255.255", "0.0.0.0", "192.168.5.260", "192.168.05.8", "ps5.local", "192.168.5")) {
+            assertTrue(!route.containsPeer(host), host)
+        }
+        val pointToPoint = LanRoute(route.local, 31, "lan")
+        assertNull(pointToPoint.broadcast)
+        assertTrue(pointToPoint.containsPeer("192.168.5.131"))
+        assertTrue(!LanRoute(route.local, 32, "lan").containsPeer("192.168.5.131"))
+    }
+
+    @Test
     fun `discover collects and dedupes consoles`() {
         val responder = startResponder(repliesPerProbe = 2)
         val consoles = Ddp.discover(

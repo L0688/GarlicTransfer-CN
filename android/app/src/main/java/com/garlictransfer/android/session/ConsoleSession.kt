@@ -14,6 +14,8 @@ import com.garlictransfer.core.channel.Downloads
 import com.garlictransfer.core.channel.ChannelException
 import com.garlictransfer.core.channel.DtChannel
 import com.garlictransfer.core.ddp.Ddp
+import com.garlictransfer.core.ddp.ConsoleMismatch
+import com.garlictransfer.core.ddp.LanRoute
 import com.garlictransfer.core.metadata.Metadata
 import com.garlictransfer.core.localsaves.Game
 import com.garlictransfer.core.localsaves.LocalSaves
@@ -53,6 +55,7 @@ class ConsoleSession(
         private set
 
     private var command: DtChannel? = null
+    private var route: LanRoute? = null
     private var data: DtChannel? = null
     private var entries: List<SaveEntry> = emptyList()
     private var revisions: Map<Game, String> = emptyMap()
@@ -79,7 +82,14 @@ class ConsoleSession(
                 "; upload global IPv6 ${settings.uploadGlobalIpv6}",
         )
         detail("[ddp] discovery and LAUNCH4 to ${console.host}:${Ddp.DEFAULT_PORT}")
-        val response = Ddp.launchConsole(console.host)
+        val routes = ConsoleLan.routes(context)
+        route = ConsoleLan.select(routes, console.host) ?: routes.firstOrNull()
+        route?.let { detail("[lan] ${ConsoleLan.describe(it)} -> ${console.host} UDP 1006 TCP 1004/1005") }
+        val response = try {
+            Ddp.launchConsole(console.host, network = route, expectedHostId = console.hostId)
+        } catch (failure: ConsoleMismatch) {
+            throw DtException(context.getString(R.string.upload_host_changed), failure)
+        }
         val replies = response.split("HTTP/1.1 ").filter { it.isNotBlank() }
         detail("[ddp] discovery: ${replies.firstOrNull()?.lineSequence()?.firstOrNull()?.trim().orEmpty()}; " +
             listOf("host-type", "system-version", "host-request-port")
@@ -280,7 +290,7 @@ class ConsoleSession(
     }
 
     private fun channel(host: String, port: Int, protocol: Int) =
-        DtChannel(host, port, deriver(host), version = protocol, trace = ::detail)
+        DtChannel(host, port, deriver(host), version = protocol, route = route, trace = ::detail)
 
     private fun resolvePrefix(choice: IdentityChoice, accountId: String, prefixFile: File?): ByteArray? =
         when (choice) {
@@ -314,7 +324,11 @@ class ConsoleSession(
             if (hex != null && hex.length == 32) {
                 runCatching {
                     val address = InetAddress.getByAddress(hex.hexToBytes())
-                    if (address is Inet6Address) return address.hostAddress
+                    if (address is Inet6Address) {
+                        val literal = address.hostAddress ?: return console.host
+                        val scope = route?.name.orEmpty()
+                        return if (address.isLinkLocalAddress && scope.isNotBlank()) "$literal%$scope" else literal
+                    }
                 }
             }
         }

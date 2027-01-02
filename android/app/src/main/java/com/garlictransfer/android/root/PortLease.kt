@@ -2,6 +2,8 @@ package com.garlictransfer.android.root
 
 import android.content.Context
 import android.provider.Settings
+import com.garlictransfer.android.settings.AppSettings
+import com.garlictransfer.android.settings.TransferMode
 import com.topjohnwu.superuser.Shell
 
 /**
@@ -67,13 +69,18 @@ object PortLease {
             saved.edit().clear().commit()
             return false
         }
-        // The app had root for this: no new question in Magisk, KernelSU or APatch.
-        if (!runCatching { Shell.getShell().isRoot }.getOrDefault(false)) return false
-        val floor = saved.getInt(KEY_FLOOR, DEFAULT_FLOOR)
-        if (mode != PortMode.REDIRECT.name) RootHelper.closePorts(PortMode.STOCK, floor)
-        if (mode != PortMode.STOCK.name) RootHelper.closePorts(PortMode.REDIRECT, floor)
-        saved.edit().clear().commit()
-        return true
+        if (!reserve("cleanup")) return false
+        try {
+            if (AppSettings.load(context).transferMode != TransferMode.ROOT && Shell.getCachedShell()?.isRoot != true) return false
+            if (!runCatching { Shell.getShell().isRoot }.getOrDefault(false)) return false
+            val floor = saved.getInt(KEY_FLOOR, DEFAULT_FLOOR)
+            if (mode != PortMode.REDIRECT.name) RootHelper.closePorts(PortMode.STOCK, floor)
+            if (mode != PortMode.STOCK.name) RootHelper.closePorts(PortMode.REDIRECT, floor)
+            saved.edit().clear().commit()
+            return true
+        } finally {
+            free("cleanup")
+        }
     }
 
     private fun preferences(context: Context) =

@@ -2,6 +2,8 @@ package com.garlictransfer.android.ui.screens
 
 import com.garlictransfer.android.R
 import com.garlictransfer.android.session.AccountIds
+import com.garlictransfer.android.settings.ListenerMode
+import com.garlictransfer.core.ddp.LanRoute
 import com.garlictransfer.core.ConsoleUser
 import com.garlictransfer.core.SaveEntry
 import com.garlictransfer.core.localsaves.Game
@@ -17,6 +19,9 @@ data class UploadIssue(val field: UploadField, val message: Int)
 data class UploadUiState(
     val profiles: List<String> = emptyList(),
     val selectedProfile: String? = null,
+    val listener: ListenerMode = ListenerMode.STANDARD,
+    val knownTargets: Map<String, String> = emptyMap(),
+    val targetOverride: String? = null,
     val users: List<ConsoleUser> = emptyList(),
     val saves: List<SaveEntry> = emptyList(),
     val selectedUser: String? = null,
@@ -65,6 +70,18 @@ internal val UploadUiState.selectedMembers get() = chosen.flatMap { (batch, toke
 }
 
 internal val UploadUiState.psn get() = AccountIds.parse(accountId)
+internal val UploadUiState.targetIp: String get() =
+    targetOverride ?: selectedProfile?.let { knownTargets[it.uppercase()] }.orEmpty()
+
+internal val UploadUiState.expectedHost: String? get() =
+    selectedProfile ?: knownTargets.entries.singleOrNull { it.value == targetIp }?.key
+
+internal val UploadUiState.transferIssue: UploadIssue? get() {
+    if (listener != ListenerMode.HIGH) return null
+    val peer = LanRoute.ipv4(targetIp)
+    return if (peer == null || !peer.isSiteLocalAddress && !peer.isLinkLocalAddress)
+        UploadIssue(UploadField.HOST, R.string.lan_invalid_ip) else null
+}
 internal val UploadUiState.manualMode get() = manual && profiles.isEmpty() && selectedProfile == null
 
 internal val UploadUiState.matchingUsers: List<ConsoleUser> get() {
@@ -180,7 +197,7 @@ internal fun UploadUiState.withAccount(value: String): UploadUiState {
 
 internal fun UploadUiState.withProfile(host: String?, account: String = accountId): UploadUiState {
     if (host == selectedProfile) return withAccount(account)
-    return copy(selectedProfile = host, selectedUser = null, selectedSaves = emptySet(), accountId = account,
+    return copy(selectedProfile = host, selectedUser = null, selectedSaves = emptySet(), accountId = account, targetOverride = null,
         users = emptyList(), catalog = emptyList(), saves = emptyList(), manual = false,
         knownGames = emptySet(), staleDownloads = emptySet(), versions = emptyMap(), profileError = null).resetApprovals()
 }
@@ -190,7 +207,7 @@ internal fun UploadUiState.refreshed(next: UploadUiState): UploadUiState {
     val updated = next.resolveUser()
     val game = targetGame
     val ids = game.expectedEntries(catalog)
-    val unchanged = selectedProfile == updated.selectedProfile && targetUser == updated.targetUser &&
+    val unchanged = selectedProfile == updated.selectedProfile && expectedHost == updated.expectedHost && targetUser == updated.targetUser &&
         psn == updated.psn && game == updated.targetGame && chosen == updated.chosen &&
         selectedSaves == updated.selectedSaves && selectedMembers == updated.selectedMembers &&
         newGame == updated.newGame && ids == game.expectedEntries(updated.catalog) &&

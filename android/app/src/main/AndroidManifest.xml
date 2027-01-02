@@ -53,7 +53,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Hosts the local Data Transfer endpoints (TCP 1004/1005, UDP 1006) while a console pulls selected saves." />
+                android:value="Hosts local Data Transfer (TCP 1004/1005, UDP 1006 or TCP 11004/11005, UDP 11006) while a console pulls selected saves." />
         </service>
         <service
             android:name=".session.TransferKeepAlive"

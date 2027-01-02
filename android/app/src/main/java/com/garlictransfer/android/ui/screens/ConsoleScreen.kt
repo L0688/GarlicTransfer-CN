@@ -61,11 +61,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.garlictransfer.android.R
 import com.garlictransfer.android.db.AndroidSqlDbFactory
 import com.garlictransfer.android.session.AccountIds
+import com.garlictransfer.android.session.ConsoleLan
 import com.garlictransfer.android.session.ConsoleSession
 import com.garlictransfer.android.session.IdentityChoice
 import com.garlictransfer.android.session.Profiles
 import com.garlictransfer.android.session.TransferKeepAlive
 import com.garlictransfer.android.settings.AppSettings
+import com.garlictransfer.android.settings.ListenerMode
+import com.garlictransfer.android.settings.ListenerPorts
 import com.garlictransfer.android.ui.components.CopyLogButton
 import com.garlictransfer.android.ui.components.LogView
 import com.garlictransfer.android.ui.components.SectionCard
@@ -83,7 +86,6 @@ import com.garlictransfer.core.pair.Pairing
 import com.garlictransfer.core.DtException
 import com.garlictransfer.android.root.PortLease
 import com.garlictransfer.android.root.PortMode
-import com.garlictransfer.android.root.Ports
 import com.garlictransfer.android.root.RootHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -358,12 +360,13 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         appendLog(str(R.string.session_pair_listening))
         pairingJob = pairingScope.launch {
             var portMode: PortMode? = null
-            var options = baseOptions
             try {
-                // The PS5 answers on UDP 1006 and TCP 1004: below 1024, so most
-                // phones need root. Open them with root when it is there; else
-                // stop with a clear message instead of "network error".
-                if (Ports.lowPortsBlocked()) {
+                val mode = settings.transferMode.listener()
+                val target = if (mode == ListenerMode.HIGH) {
+                    ConsoleLan.verify(getApplication(), console.host, console.hostId, console.firmware)
+                } else null
+                if (stop.stopped) throw Pairing.Stopped()
+                if (mode == ListenerMode.ROOT) {
                     if (!RootHelper.isRootAvailable()) {
                         RootHelper.diagnostics(getApplication()).forEach { appendLog(it) }
                         throw DtException(getApplication<Application>().getString(R.string.pair_needs_root))
@@ -371,16 +374,23 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
                     // The stock ports, or iptables on kernels without ip_unprivileged_port_start.
                     portMode = PortLease.open(getApplication()) { appendLog(it) }
                         ?: throw DtException(getApplication<Application>().getString(R.string.root_open_failed))
-                    if (portMode == PortMode.REDIRECT) {
-                        options = baseOptions.copy(
-                            commandPort = RootHelper.REDIRECT_COMMAND_PORT,
-                            discoveryPort = RootHelper.REDIRECT_DISCOVERY_PORT,
-                            advertisedCommandPort = Ports.COMMAND_PORT,
-                            replyPort = RootHelper.REDIRECT_REPLY_PORT,
-                        )
-                    }
                     appendLog(str(R.string.session_pair_ports_open))
                 }
+                val ports = when {
+                    target != null -> ListenerPorts.HIGH
+                    portMode == PortMode.REDIRECT -> ListenerPorts.REDIRECT
+                    else -> ListenerPorts.STANDARD
+                }
+                val options = baseOptions.copy(
+                    commandPort = ports.command, discoveryPort = ports.discovery,
+                    advertisedCommandPort = ports.advertisedCommand, replyPort = ports.reply,
+                    highPortTarget = target,
+                )
+                if (target != null) {
+                    appendLog(str(R.string.lan_pair_wait, console.host))
+                    appendLog("[lan] ${ConsoleLan.describe(target.route)} TCP ${ports.command} UDP ${ports.discovery}", true)
+                }
+                if (stop.stopped) throw Pairing.Stopped()
                 val deriver = if (settings.useRemoteOracle && settings.serverUrl.isNotBlank()) {
                     HtosDeriver(settings.serverUrl, settings.workerKey, onLog = { appendLog(it) }, sleeper = stop::sleep)
                 } else {

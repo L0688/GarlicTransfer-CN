@@ -6,6 +6,7 @@ import com.garlictransfer.core.TransferEvent
 import com.garlictransfer.core.TransferListener
 import com.garlictransfer.core.crypto.CommandHeader
 import com.garlictransfer.core.crypto.RecordLayer
+import com.garlictransfer.core.ddp.DdpAnnouncements
 import com.garlictransfer.core.oracle.KeyDeriver
 import com.garlictransfer.core.util.hexToBytes
 import com.garlictransfer.core.util.recvExact
@@ -94,7 +95,14 @@ object Pairing {
     fun pair(options: PairingOptions, deriver: KeyDeriver, listener: TransferListener? = null, stop: Stop = Stop()): File {
         val ps5 = parseIpv4(options.ps5Ip) ?: throw DtException("ps5Ip must be an IPv4 address from discovery")
         validate(options)
-        val bindIp = options.bindIp ?: localIpv4For(options.ps5Ip)
+        val target = options.highPortTarget
+        if (target != null) {
+            require(target.console.host == options.ps5Ip && target.console.hostId.equals(options.hostId, true))
+            require(target.console.firmware.equals(options.systemVersion, true))
+            require(options.commandPort >= 1024 && options.discoveryPort >= 1024)
+            require(options.replyPort == null && options.advertisedCommandPort == null)
+        }
+        val bindIp = target?.route?.localIp ?: options.bindIp ?: localIpv4For(options.ps5Ip)
         val deadlineNs = System.nanoTime() + options.durationSec.toLong() * 1_000_000_000L
         val discovery = DatagramSocket(null)
         val reply = options.replyPort?.let { DatagramSocket(null) }
@@ -103,13 +111,35 @@ object Pairing {
         reply?.let(stop::watch)
         stop.watch(server)
         try {
-            bindOrExplain(options.discoveryPort) { discovery.bind(InetSocketAddress("0.0.0.0", options.discoveryPort)) }
+            bindOrExplain(options.discoveryPort) {
+                if (target == null) discovery.bind(InetSocketAddress("0.0.0.0", options.discoveryPort))
+                else target.route.bind(discovery, options.discoveryPort)
+            }
             options.replyPort?.let { port -> bindOrExplain(port) { reply?.bind(InetSocketAddress("0.0.0.0", port)) } }
+            discovery.soTimeout = 500
             server.reuseAddress = true
             bindOrExplain(options.commandPort) { server.bind(InetSocketAddress(bindIp, options.commandPort), 1) }
-            val discoveryThread = Thread({ discoveryLoop(discovery, bindIp, options, ps5, deadlineNs, reply) }, "gt-pair-ddp")
+            val announcements = target?.let {
+                val search = requireNotNull(discoveryReply("SRCH", bindIp, options.systemVersion.uppercase(), options.commandPort))
+                DdpAnnouncements(it, discovery, search, options.durationSec * 1000L).also(stop::watch)
+            }
+            val discoveryThread = Thread({
+                discoveryLoop(discovery, bindIp, options, ps5, deadlineNs, reply, announcements)
+            }, "gt-pair-ddp")
             discoveryThread.isDaemon = true
             discoveryThread.start()
+            val sender = announcements?.let {
+                kotlin.concurrent.thread(isDaemon = true, name = "gt-pair-announce") {
+                    try {
+                        it.run { emit(listener, TransferEvent.Log("[ddp] Announcement window ended")) }
+                    } catch (failure: Exception) {
+                        if (!stop.stopped && !discovery.isClosed && !it.connected) {
+                            emit(listener, TransferEvent.Log("[ddp] ${failure.message}"))
+                            runCatching { server.close() }
+                        }
+                    }
+                }
+            }
             try {
                 emit(listener, TransferEvent.Status("pairing", "Pairing listener ready. Select $HOST_NAME on the PS5."))
                 val dest = File(options.prefixPath)
@@ -128,6 +158,7 @@ object Pairing {
                         runCatching { client.close() }
                         continue
                     }
+                    announcements?.connected = true
                     stop.watch(client)
                     try {
                         emit(listener, TransferEvent.Status("pairing", "PS5 connected; reading its Data Transfer request."))
@@ -136,6 +167,7 @@ object Pairing {
                                 emit(listener, TransferEvent.Status("pairing", message))
                             }
                         } catch (e: RequestLost) {
+                            announcements?.connected = false
                             // The listener stays open until the end of the chosen time.
                             emit(listener, TransferEvent.Status("pairing", "The PS5 disconnected too early. Still listening: select $HOST_NAME on the PS5 again."))
                             continue
@@ -143,6 +175,7 @@ object Pairing {
                         if (!observedHostId.contentEquals(options.hostId.lowercase().hexToBytes())) {
                             throw DtException("Data Transfer request did not match the selected console")
                         }
+                        if (stop.stopped) throw Stopped()
                         savePrefix(prefix, dest)
                     } finally {
                         runCatching { client.close() }
@@ -151,9 +184,11 @@ object Pairing {
                     return dest
                 }
             } finally {
+                announcements?.close()
                 runCatching { discovery.close() }
                 runCatching { reply?.close() }
                 discoveryThread.join(2000)
+                sender?.join(2000)
             }
         } catch (e: Exception) {
             // Closing the sockets makes every read or wait above fail: that is the cancel.
@@ -161,6 +196,7 @@ object Pairing {
             throw failed(e, listener)
         } finally {
             runCatching { discovery.close() }
+            runCatching { reply?.close() }
             runCatching { server.close() }
         }
     }
@@ -290,8 +326,8 @@ object Pairing {
         ps5: ByteArray,
         deadlineNs: Long,
         replySocket: DatagramSocket? = null,
+        announcements: DdpAnnouncements? = null,
     ) {
-        socket.soTimeout = 500
         val buffer = ByteArray(4096)
         while (System.nanoTime() < deadlineNs && !socket.isClosed) {
             val packet = DatagramPacket(buffer, buffer.size)
@@ -303,6 +339,7 @@ object Pairing {
             val fromConsole = (packet.address as? Inet4Address)?.address?.contentEquals(ps5) == true
             if (!fromConsole) continue
             val verb = String(packet.data, packet.offset, packet.length, Charsets.US_ASCII).substringBefore(' ')
+            if (verb == "SRCH") announcements?.noteSearch(packet)
             val reply = discoveryReply(verb, bindIp, options.systemVersion.uppercase(), options.advertisedCommandPort ?: options.commandPort) ?: continue
             try {
                 socket.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
