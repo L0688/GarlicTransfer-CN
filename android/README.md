@@ -31,10 +31,23 @@ The port is split into two Gradle modules:
 - The library and Upload share a private import library. Choose individual files within a
   folder or ZIP, export them, or replace one member in a new version of the import.
   Downloaded slots support local replacement, whole-game backups, and recovery.
+- **Get users from PS5** on Upload reads the console directory before any game download.
+  Account input in Discover and Upload accepts unsigned decimal, 16 hex digits, or Base64
+  of eight little-endian bytes. Use `0x` for all-numeric hex. A PSN match is scoped to the
+  selected PS5. The eight-digit local ID comes from its user table. Ambiguous matches
+  require a selection. A verified local ID can be entered manually under advanced options
+  when the phone has no console profiles.
+- **Check selected files** verifies paths, sizes and hashes and reports detected formats.
+  This works with imports even before reading a console. File checks and snapshot checks
+  run offline without root or a GarlicSaves key. Tapping either transfer action with
+  incomplete information explains what to fix and links to the first missing field.
 - Upload checks the selected PS5 images against a complete downloaded game or creates a
   separate new entry after explicit confirmation. The offline check validates files, both
   manifests, and the SQLite snapshot without contacting a console. The foreground service
-  uses the exact snapshot reviewed at transfer confirmation.
+  uses the exact snapshot reviewed at transfer confirmation. For new downloads the private
+  per-entry manifest stores the console game size and modification time when available.
+  A changed catalog record requires a fresh download. Older manifests lack that check.
+  Offline validation cannot detect progress made since the last console browse.
 - Optional GarlicSaves HTTPS jobs support individual and batched decryption and same-account
   encryption. Sign in to a service authorized to process your saves. Review the endpoint and
   all files before sending. A selected workspace includes its metadata and account ID.
@@ -80,7 +93,8 @@ Upload turns the phone into the transfer *source*: the console connects back to
 1024, and Android's default `net.ipv4.ip_unprivileged_port_start` is 1024, so a normal app
 cannot bind them.
 
-When you start an upload, GarlicTransfer tells you this up front and offers three choices:
+After confirming the snapshot for transfer, the app checks port access. If permission
+is needed, it offers these choices unless you already saved a preference.
 
 - **Continue with root** — via libsu, the app runs
   `sysctl -w net.ipv4.ip_unprivileged_port_start=1004`, which opens exactly ports
@@ -90,9 +104,7 @@ When you start an upload, GarlicTransfer tells you this up front and offers thre
   bind fails, the app reports it.
 - **Cancel.**
 
-The upload screen also shows a persistent banner whenever the device blocks low ports, so
-the requirement is visible before you select anything. The Upload engine runs in a
-foreground service while hosting a transfer.
+The Upload engine runs in a foreground service while hosting a transfer.
 
 ## Layout
 

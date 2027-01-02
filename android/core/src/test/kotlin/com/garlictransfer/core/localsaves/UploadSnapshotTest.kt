@@ -41,6 +41,71 @@ class UploadSnapshotTest {
         mapOf(batch to files.filter { file -> file.filename in names }.map { file -> file.token }.toSet())
     }
 
+    @Test fun `a game known only in the savedata table is not a new game`() {
+        val profile = File(root, "profile").apply { mkdir() }
+        val source = sourceDb(root, OWNER).copyTo(File(profile, "metadata.db"))
+        withDb(source) { db ->
+            db.exec("DELETE FROM dir_entry_info_tbl")
+            db.exec("DELETE FROM users_savedata_tbl")
+            db.update("INSERT INTO users_savedata_tbl VALUES (?, ?, ?, 8192, 0, 1, 1, 0, 1700000000)",
+                OWNER.toLong(16), GTA, GTA)
+        }
+        val selection = selected(imported(slots[1]), slots[1])
+        val error = assertThrows(SaveException::class.java) {
+            UploadSnapshot.prepareImported(JdbcSqlDb.Factory, profile, OWNER, "tester", GTA, imports, selection, root, true)
+        }
+        assertEquals(SaveIssue.MISSING, error.issue)
+    }
+
+    @Test fun `a newer save in the console directory blocks merging an older download of equal size`() {
+        val assets = library()
+        val source = File(assets, "metadata.db")
+        val game = Game(OWNER, GTA)
+        val revision = withDb(source) { db ->
+            db.exec("DELETE FROM users_savedata_tbl")
+            db.update("INSERT INTO users_savedata_tbl VALUES (?, ?, ?, 8192, 0, 1, 1, 0, 1700000000)",
+                OWNER.toLong(16), GTA, GTA)
+            Game.revisions(db).getValue(game)
+        }
+        val manifest = File(assets, "15/manifest.json")
+        manifest.writeText(manifest.readText().replaceFirst("{", "{\"downloaded_revision\":\"$revision\","))
+        assertEquals(revision, LocalSaves.inventory(assets).single { it.id == 15L }.downloadedRevision)
+        val selection = selected(imported(slots[1]), slots[1])
+        fun prepare() = UploadSnapshot.prepareImported(JdbcSqlDb.Factory, assets, OWNER, "tester", GTA, imports, selection, root, false)
+        prepare().use { assertFalse(it.manifest.readText().contains("downloaded_revision")) }
+        withDb(source) { it.update("UPDATE users_savedata_tbl SET last_modified_time = 1700000001") }
+        assertEquals(SaveIssue.CHANGED, assertThrows(SaveException::class.java) { prepare() }.issue)
+        assertThrows(SaveException::class.java) {
+            UploadSnapshot.prepare(JdbcSqlDb.Factory, assets, OWNER, "tester", listOf(15L), root)
+        }
+    }
+
+    @Test fun `snapshot rejects an account change even if the local ID is reused`() {
+        val assets = library()
+        val source = File(assets, "metadata.db")
+        val target = withDb(source) { db ->
+            db.update("UPDATE user_info_tbl SET uuid = 'aaaaaaaaaaaaaaaa'")
+            Metadata.readUsers(db).single()
+        }
+        UploadSnapshot.prepare(JdbcSqlDb.Factory, assets, OWNER, target.name, listOf(15L), root).use { snapshot ->
+            snapshot.checkDestination(JdbcSqlDb.Factory, assets, target)
+            withDb(source) { it.update("UPDATE user_info_tbl SET uuid = 'bbbbbbbbbbbbbbbb'") }
+            assertThrows(SaveException::class.java) { snapshot.checkDestination(JdbcSqlDb.Factory, assets, target) }
+            val next = withDb(source) { Metadata.readUsers(it).single() }
+            assertThrows(SaveException::class.java) { snapshot.checkDestination(JdbcSqlDb.Factory, assets, next) }
+        }
+    }
+
+    @Test fun `file checks work before preparing metadata and detect damaged downloads`() {
+        val assets = fixture(File(root, "standalone"))
+        val files = SaveChecks.downloaded(assets, setOf(15L))
+        assertEquals(18, files.size)
+        assertEquals(64, files.first().sha256.length)
+        assertFalse(File(assets, "metadata.db").exists())
+        File(assets, "15/${slots.first()}").writeBytes(image(97))
+        assertThrows(DtException::class.java) { SaveChecks.downloaded(assets, setOf(15L)) }
+    }
+
     @Test fun `import selection merges one slot only in a complete independent upload snapshot`() {
         val assets = library()
         val original = File(assets, "manifest.json").readBytes()

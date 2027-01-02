@@ -13,7 +13,8 @@ data class DiscoveredConsole(
     val address: String,
 )
 
-data class ConsoleUser(val id: String, val name: String)
+/** id belongs to this console. psnHex, when available, identifies the PSN account across consoles. */
+data class ConsoleUser(val id: String, val name: String, val psnHex: String? = null)
 
 enum class EntryKind(val wire: String) {
     SAVE("save"), APP("app"), PROFILE("profile"), MEDIA("media"), OTHER("other");

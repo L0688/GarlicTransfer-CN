@@ -102,6 +102,7 @@ data class ConsoleUiState(
     val phase: ConsolePhase = ConsolePhase.Idle,
     val identity: IdentityChoice = IdentityChoice.AccountId,
     val accountId: String = "",
+    val requestedAccount: String? = null,
     val hasPairing: Boolean = false,
     val hasMetadata: Boolean = false,
     val entries: List<SaveEntry> = emptyList(),
@@ -113,6 +114,9 @@ data class ConsoleUiState(
     val progress: FileProgress? = null,
     val error: String? = null,
 ) {
+    val accountForUpload get() = requestedAccount ?: accountId.takeIf { identity == IdentityChoice.AccountId }
+    val sessionActive get() = busy || phase == ConsolePhase.Browsing || pairingActive
+
     val busy: Boolean
         get() = phase == ConsolePhase.Connecting || phase == ConsolePhase.Downloading ||
             phase == ConsolePhase.Finishing || phase == ConsolePhase.PowerRequired
@@ -163,8 +167,24 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Called only when the user enters the console through Upload. Keep ongoing sessions intact. */
+    fun selectForUpload(console: DiscoveredConsole, accountId: String) {
+        if (ui.sessionActive) {
+            // The identity that opened an existing session need not be the requested upload user.
+            if (ui.console?.hostId == console.hostId) {
+                update { it.copy(requestedAccount = accountId.takeIf(String::isNotBlank)) }
+            }
+            return
+        }
+        attach(console)
+        update { it.copy(requestedAccount = null) }
+        if (accountId.isNotBlank()) {
+            update { it.copy(identity = IdentityChoice.AccountId, accountId = accountId, error = null) }
+        }
+    }
+
     fun attach(console: DiscoveredConsole) {
-        if (ui.console?.hostId == console.hostId) return
+        if (ui.console == console || ui.console?.hostId == console.hostId && ui.sessionActive) return
         pairingStop?.stop()
         session?.close()
         session = null
@@ -206,11 +226,9 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
         update { it.copy(identity = choice, error = null) }
     }
 
-    // Decimal (as the PS5 shows it) or the 16 hexadecimal characters of the
-    // desktop app's saved accounts; spaces and dashes are dropped.
     fun updateAccountId(value: String) {
-        val cleaned = value.filterNot { char -> char.isWhitespace() || char == '-' }.take(24)
-        update { it.copy(accountId = cleaned, error = null) }
+        // Parsing validates the whole input. Truncating a paste could select the wrong account.
+        update { it.copy(accountId = value.trim(), requestedAccount = null, error = null) }
     }
 
     // Saves only: the experimental entries are picked one by one, on purpose.
@@ -421,19 +439,43 @@ class ConsoleViewModel(application: Application) : AndroidViewModel(application)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ConsoleScreen(console: DiscoveredConsole, vm: ConsoleViewModel = viewModel()) {
-    LaunchedEffect(console.hostId) { vm.attach(console) }
+fun ConsoleScreen(
+    console: DiscoveredConsole,
+    vm: ConsoleViewModel = viewModel(),
+    onUseUsers: ((String?) -> Unit)? = null,
+) {
     val ui = vm.ui
+    val forUpload = onUseUsers != null
+    if (forUpload && ui.sessionActive && ui.console?.hostId != console.hostId) {
+        Text(stringResource(R.string.upload_other_session), modifier = Modifier.padding(16.dp))
+        return
+    }
+    LaunchedEffect(console.hostId) { vm.attach(console) }
+    if (ui.console?.hostId != console.hostId) return
     val progress = ui.progress
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (onUseUsers != null && (ui.phase == ConsolePhase.Browsing || ui.phase == ConsolePhase.Done)) {
+            item {
+                SectionCard {
+                    Text(stringResource(R.string.upload_got_users, ui.users.size), style = MaterialTheme.typography.titleMedium)
+                    if (ui.users.isEmpty()) Text(stringResource(R.string.upload_no_users), color = MaterialTheme.colorScheme.error)
+                    else {
+                        Text(stringResource(R.string.upload_use_hint), style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = {
+                            onUseUsers(ui.accountForUpload)
+                        }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.upload_use_users)) }
+                    }
+                }
+            }
+        }
         item { ConsoleHeader(console, ui, vm) }
 
         if (ui.phase == ConsolePhase.Idle || ui.phase == ConsolePhase.Failed || ui.phase == ConsolePhase.Done) {
-            item { IdentityCard(ui, vm) }
+            item { IdentityCard(ui, vm, forUpload) }
         }
         if (ui.phase == ConsolePhase.PowerRequired) {
             item { PowerCard() }
@@ -592,7 +634,40 @@ private fun ConsoleHeader(console: DiscoveredConsole, ui: ConsoleUiState, vm: Co
 }
 
 @Composable
-private fun IdentityCard(ui: ConsoleUiState, vm: ConsoleViewModel) {
+internal fun PsnAccountField(
+    value: String,
+    update: (String) -> Unit,
+    enabled: Boolean,
+    browse: (() -> Unit)? = null,
+) {
+    val account = AccountIds.parse(value)
+    val invalid = value.isNotBlank() && account == null
+    OutlinedTextField(
+        value = value,
+        onValueChange = update,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.console_identity_account)) },
+        placeholder = { Text(stringResource(R.string.console_identity_account_hint)) },
+        supportingText = {
+            Text(when {
+                invalid -> stringResource(R.string.console_account_invalid)
+                account == null -> stringResource(R.string.console_identity_account_support)
+                else -> stringResource(R.string.psn_normalized, account.decimal, account.hex)
+            })
+        },
+        isError = invalid, singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Ascii,
+            imeAction = if (browse == null) androidx.compose.ui.text.input.ImeAction.Done else androidx.compose.ui.text.input.ImeAction.Go,
+        ),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { browse?.invoke() }),
+    )
+}
+
+@Composable
+private fun IdentityCard(ui: ConsoleUiState, vm: ConsoleViewModel, forUpload: Boolean) {
     SectionCard {
         Text(stringResource(R.string.console_identity_title), style = MaterialTheme.typography.titleMedium)
         Text(
@@ -607,18 +682,7 @@ private fun IdentityCard(ui: ConsoleUiState, vm: ConsoleViewModel) {
             onSelect = { vm.selectIdentity(IdentityChoice.AccountId) },
         )
         if (ui.identity == IdentityChoice.AccountId) {
-            OutlinedTextField(
-                value = ui.accountId,
-                onValueChange = vm::updateAccountId,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(R.string.console_identity_account_hint)) },
-                supportingText = { Text(stringResource(R.string.console_identity_account_support)) },
-                isError = ui.accountId.isNotBlank() && AccountIds.decimal(ui.accountId) == null,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { vm.browse() }),
-            )
+            PsnAccountField(ui.accountId, vm::updateAccountId, !ui.pairingActive, vm::browse)
         }
         IdentityOption(
             label = stringResource(R.string.console_identity_pairing),
@@ -643,7 +707,7 @@ private fun IdentityCard(ui: ConsoleUiState, vm: ConsoleViewModel) {
         ) {
             Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.console_browse))
+            Text(stringResource(if (forUpload) R.string.upload_read_directory else R.string.console_browse))
         }
     }
 }

@@ -361,7 +361,9 @@ class ChannelDownloadTest {
             sendRecord(finalHeader)
         }.start()
         connectChannel(console.port).use { channel ->
-            Downloads.downloadEntry(channel, entryId, tempDir)
+            val local = Downloads.downloadEntry(channel, entryId, tempDir, saveRevision = "8/12345")
+            val recorded = Json.parseToJsonElement(local.readText()).jsonObject
+            assertEquals("8/12345", recorded.getValue("downloaded_revision").jsonPrimitive.content)
         }
         console.join()
 
@@ -369,6 +371,7 @@ class ChannelDownloadTest {
         assertEquals(setOf(entryId), ids)
         val root = Json.parseToJsonElement(File(tempDir, "manifest.json").readText()).jsonObject
         val entry = root.getValue("55").jsonObject
+        assertFalse(entry.containsKey("downloaded_revision"))
         assertEquals(finalHeader.toHex(), entry.getValue("final_header").jsonPrimitive.content)
         assertEquals(1, entry.getValue("files").jsonArray.size)
         val stored = entry.getValue("files").jsonArray.single().jsonObject

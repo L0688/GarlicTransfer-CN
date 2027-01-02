@@ -98,7 +98,7 @@ class DiscoverViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
                 KnownConsoles.remember(context, found.map { it.host })
-                val merged = (ui.consoles + found).distinctBy { it.host }
+                val merged = (found + ui.consoles).distinctBy { it.host }
                 ui = ui.copy(searching = false, sweeping = false, consoles = merged, searchedOnce = true)
             } catch (failure: Exception) {
                 ui = ui.copy(
@@ -124,13 +124,21 @@ class DiscoverViewModel(application: Application) : AndroidViewModel(application
 }
 
 @Composable
-fun DiscoverScreen(onOpenConsole: (DiscoveredConsole) -> Unit, onOpenHelp: () -> Unit = {}, vm: DiscoverViewModel = viewModel()) {
+fun DiscoverScreen(onOpenConsole: (DiscoveredConsole) -> Unit, onOpenHelp: () -> Unit = {}, vm: DiscoverViewModel = viewModel(),
+    forUpload: Boolean = false,
+) {
     val ui = vm.ui
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (forUpload) item {
+            SectionCard {
+                Text(stringResource(R.string.upload_fetch_users), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.upload_fetch_hint), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
         item {
             SectionCard {
                 Text(stringResource(R.string.discover_title), style = MaterialTheme.typography.titleMedium)

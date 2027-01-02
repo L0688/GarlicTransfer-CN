@@ -22,6 +22,23 @@ class SaveImportsTest {
         library.save(it, name)
     }
 
+    @Test fun `check one member with no console including an unknown format without making it uploadable`() {
+        val saved = store("readme.txt", "Notes".toByteArray())
+        val token = SaveInbox(scratch).use { library.open(saved, it).single().token }
+        val selected = mapOf(saved to setOf(token))
+        val result = SaveChecks.imported(library, selected, scratch).single()
+        assertEquals(SaveFormat.UNKNOWN, result.format)
+        assertEquals("readme.txt", result.path)
+        assertEquals(64, result.sha256.length)
+        assertThrows(SaveException::class.java) { SaveChecks.imported(library, mapOf(saved to setOf("gone")), scratch) }
+        assertThrows(CancellationException::class.java) {
+            SaveChecks.imported(library, selected, scratch) { throw CancellationException() }
+        }
+        File(library.originals(saved), saved.name).writeText("Edits")
+        assertThrows(SaveException::class.java) { SaveChecks.imported(library, selected, scratch) }
+        assertTrue(scratch.list().orEmpty().isEmpty())
+    }
+
     @Test fun `no profile needed and scratch cleanup leaves ZIP bytes intact for later use`() {
         val archive = ByteArrayOutputStream()
         ZipOutputStream(archive).use { zip ->
@@ -135,6 +152,10 @@ class SaveImportsTest {
             library.save(box, "both")
         }
         val pick = SaveInbox(scratch).use { box -> library.open(batch, box).single { it.archive!!.startsWith("b-") }.token }
+        val checked = SaveChecks.imported(library, mapOf(batch to setOf(pick)), scratch)
+        assertEquals(SaveFormat.ENCRYPTED, checked.single().format)
+        assertTrue(checked.single().path.startsWith("b-"))
+        assertTrue(scratch.list().orEmpty().isEmpty())
         val subset = SaveInbox(scratch).use { box ->
             val saved = library.open(batch, box).selectedFiles(setOf(pick))
             assertTrue(saved.single().displayPath.startsWith("b-"))

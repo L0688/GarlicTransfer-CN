@@ -63,6 +63,33 @@ class InventoryTest {
     }
 
     @Test
+    fun `console users keep local IDs distinct from UUID and signed or unsigned account IDs`() {
+        val users = withDb(File(root, "accounts.db")) { db ->
+            db.exec("CREATE TABLE user_info_tbl (user_id, user_name, login_id, online_id, uuid, account_id)")
+            db.update("INSERT INTO user_info_tbl VALUES (1, 'A', NULL, NULL, 'FEDCBA9876543210', 17)")
+            db.update("INSERT INTO user_info_tbl VALUES (2, 'B', NULL, NULL, '0000000000000000', -2)")
+            db.update("INSERT INTO user_info_tbl VALUES (3, 'C', NULL, NULL, NULL, '18446744073709551615')")
+            db.update("INSERT INTO user_info_tbl VALUES (4, 'D', NULL, NULL, 'malformed', 42)")
+            db.update("INSERT INTO user_info_tbl VALUES (5, 'E', '1234567890123456', NULL, NULL, 0)")
+            db.update("INSERT INTO user_info_tbl VALUES (6, 'F', NULL, NULL, NULL, '18446744073709551616')")
+            Metadata.readUsers(db)
+        }
+        assertEquals(ConsoleUser("00000001", "A", "fedcba9876543210"), users.first())
+        assertEquals(listOf("fedcba9876543210", "fffffffffffffffe", "ffffffffffffffff",
+            "000000000000002a", null, null), users.map { it.psnHex })
+    }
+
+    @Test
+    fun `profiles exposing only account id use it as a fallback`() {
+        val user = withDb(File(root, "partial.db")) { db ->
+            db.exec("CREATE TABLE user_info_tbl (user_id, user_name, login_id, online_id, account_id)")
+            db.update("INSERT INTO user_info_tbl VALUES (4294967295, 'User', NULL, NULL, 4822678189205111)")
+            Metadata.readUsers(db).single()
+        }
+        assertEquals(ConsoleUser("ffffffff", "User", "0011223344556677"), user)
+    }
+
+    @Test
     fun `readUsers falls back through the name columns`() {
         val path = File(root, "users.db")
         val users = withDb(path) { db ->

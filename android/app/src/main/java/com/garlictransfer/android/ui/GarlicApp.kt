@@ -52,12 +52,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.garlictransfer.android.R
 import com.garlictransfer.android.ui.screens.ConsoleScreen
+import com.garlictransfer.android.ui.screens.ConsoleViewModel
 import com.garlictransfer.android.ui.screens.DiscoverScreen
 import com.garlictransfer.android.ui.screens.HelpScreen
 import com.garlictransfer.android.ui.screens.LibraryScreen
 import com.garlictransfer.android.ui.screens.LibraryViewModel
 import com.garlictransfer.android.ui.screens.SettingsScreen
 import com.garlictransfer.android.ui.screens.UploadScreen
+import com.garlictransfer.android.ui.screens.UploadViewModel
 import com.garlictransfer.android.ui.theme.GarlicTransferTheme
 import com.garlictransfer.android.upload.UploadController
 import com.garlictransfer.android.upload.isActive
@@ -68,6 +70,8 @@ val LocalSnackbarHostState = compositionLocalOf<SnackbarHostState> { error("no s
 @Composable
 fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
     val library: LibraryViewModel = viewModel()
+    val upload: UploadViewModel = viewModel()
+    val console: ConsoleViewModel = viewModel()
     val snackbarHostState = remember { SnackbarHostState() }
     val uploadState by UploadController.state.collectAsState()
     GarlicTransferTheme {
@@ -105,7 +109,7 @@ fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
                                         contentDescription = stringResource(R.string.console_back),
                                     )
                                 }
-                            } else if (appViewModel.screen is Screen.Console) {
+                            } else if (appViewModel.screen is Screen.Console || appViewModel.screen == Screen.FindUsers) {
                                 IconButton(onClick = appViewModel::closeConsole) {
                                     Icon(
                                         Icons.AutoMirrored.Outlined.ArrowBack,
@@ -138,8 +142,12 @@ fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
                             Triple(Screen.Settings, R.string.nav_settings, Icons.Outlined.Settings to Icons.Filled.Settings),
                         )
                         tabs.forEach { (target, label, icons) ->
-                            val selected = appViewModel.screen == target ||
-                                (target == Screen.Discover && appViewModel.screen is Screen.Console)
+                            val current = appViewModel.screen
+                            val selected = when (current) {
+                                Screen.FindUsers -> target == Screen.Upload
+                                is Screen.Console -> target == (if (current.forUpload) Screen.Upload else Screen.Discover)
+                                else -> current == target
+                            }
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { appViewModel.navigate(target) },
@@ -185,9 +193,24 @@ fun GarlicApp(appViewModel: AppViewModel = viewModel()) {
                     }
                     when (screen) {
                         is Screen.Discover -> DiscoverScreen(onOpenConsole = appViewModel::openConsole, onOpenHelp = appViewModel::openHelp)
-                        is Screen.Console -> ConsoleScreen(screen.console)
+                        is Screen.FindUsers -> DiscoverScreen(
+                            onOpenConsole = { found ->
+                                console.selectForUpload(found, upload.ui.accountId)
+                                appViewModel.openConsole(found)
+                            },
+                            onOpenHelp = appViewModel::openHelp, forUpload = true,
+                        )
+                        is Screen.Console -> ConsoleScreen(screen.console, console,
+                            onUseUsers = if (screen.forUpload) { id ->
+                                upload.useConsole(screen.console.hostId, id ?: upload.ui.accountId)
+                                appViewModel.navigate(Screen.Upload)
+                            } else null,
+                        )
                         is Screen.Library -> LibraryScreen(library)
-                        is Screen.Upload -> UploadScreen { profile, batch ->
+                        is Screen.Upload -> UploadScreen(upload,
+                            onGetUsers = { appViewModel.navigate(Screen.FindUsers) },
+                            onSettings = { appViewModel.navigate(Screen.Settings) },
+                        ) { profile, batch ->
                             if (batch == null) profile?.let(library::selectProfile)
                             else library.openFromUpload(profile, batch)
                             appViewModel.navigate(Screen.Library)

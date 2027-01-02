@@ -15,6 +15,7 @@ import com.garlictransfer.core.channel.ChannelException
 import com.garlictransfer.core.channel.DtChannel
 import com.garlictransfer.core.ddp.Ddp
 import com.garlictransfer.core.metadata.Metadata
+import com.garlictransfer.core.localsaves.Game
 import com.garlictransfer.core.localsaves.LocalSaves
 import com.garlictransfer.core.metadata.SqlDbFactory
 import com.garlictransfer.core.oracle.HtosDeriver
@@ -54,6 +55,7 @@ class ConsoleSession(
     private var command: DtChannel? = null
     private var data: DtChannel? = null
     private var entries: List<SaveEntry> = emptyList()
+    private var revisions: Map<Game, String> = emptyMap()
     private var users: List<ConsoleUser> = emptyList()
 
     val isOpen: Boolean
@@ -89,6 +91,9 @@ class ConsoleSession(
         val (protocol, firmware) = Ddp.discoveryVersions(response)
         firmwareVersion = firmware
         hostId = Ddp.field(response, "host-id") ?: console.hostId
+        if (!hostId.equals(console.hostId, ignoreCase = true)) {
+            throw DtException(context.getString(R.string.upload_host_changed))
+        }
         val host = channelHost(response)
         // The PC app (poc/dt_backend.py) always opens the command channel on
         // 1004 and the data channel on 1005, whatever host-request-port says.
@@ -172,6 +177,9 @@ class ConsoleSession(
                 id,
                 profileDir,
                 packageOnly = entry?.kind == EntryKind.APP,
+                saveRevision = entry?.takeIf { it.kind == EntryKind.SAVE }?.let {
+                    revisions[Game(it.owner.lowercase(), it.title.uppercase())]
+                },
                 onProgress = { emit(TransferEvent.Progress(it)) },
             )
             log(context.getString(R.string.session_saved_entry, id))
@@ -214,6 +222,7 @@ class ConsoleSession(
         val db = dbFactory.open(File(profileDir, "metadata.db"))
         try {
             val (foundEntries, foundUsers) = Metadata.readInventory(db, downloaded)
+            revisions = Game.revisions(db)
             entries = foundEntries
             users = foundUsers
         } finally {

@@ -5,6 +5,7 @@ import com.garlictransfer.core.EntryKind
 import com.garlictransfer.core.SaveEntry
 import com.garlictransfer.core.metadata.EntryManifest
 import com.garlictransfer.core.metadata.Metadata
+import com.garlictransfer.core.metadata.SqlDb
 import com.garlictransfer.core.metadata.parseEntryManifest
 import com.garlictransfer.core.metadata.parseJsonObjectFile
 import kotlinx.serialization.json.JsonArray
@@ -24,6 +25,20 @@ data class Game(val owner: String, val title: String) {
     fun expectedEntries(catalog: List<SaveEntry>): Set<Long> = catalog.filter {
         it.kind == EntryKind.SAVE && it.owner.equals(owner, true) && it.title.equals(title, true)
     }.map { it.id }.toSet()
+
+    companion object {
+        /** The per-user save table can still list a game when its directory entries are missing. */
+        fun revisions(db: SqlDb): Map<Game, String> {
+            val columns = db.query("PRAGMA table_info(users_savedata_tbl)") { it.getString(1)?.lowercase() }.toSet()
+            if ("user_id" !in columns || "title_id" !in columns) return emptyMap()
+            val size = if ("size" in columns) "size" else "NULL"
+            val modified = if ("last_modified_time" in columns) "last_modified_time" else "NULL"
+            return db.query("SELECT user_id, title_id, $size, $modified FROM users_savedata_tbl") { row ->
+                val game = Game(row.getLong(0).toString(16).padStart(8, '0'), row.getString(1).orEmpty().uppercase())
+                game to "${row.getString(2)}/${row.getString(3)}"
+            }.groupBy({ it.first }, { it.second }).mapValues { it.value.sorted().joinToString() }
+        }
+    }
 }
 
 data class LocalFile(
@@ -43,6 +58,7 @@ data class LocalEntry(
     val title: String,
     val owner: String,
     val files: List<LocalFile>,
+    val downloadedRevision: String? = null,
 ) {
     val game get() = Game(owner, title)
     val complete get() = files.isNotEmpty() && files.none { it.format == SaveFormat.INCOMPLETE }
@@ -79,7 +95,7 @@ object LocalSaves {
         }
     }
 
-    fun inventory(assets: File): List<LocalEntry> = locked(assets) {
+    fun inventory(assets: File, allowEmpty: Boolean = false): List<LocalEntry> = locked(assets) {
         val root = File(assets, "manifest.json").takeIf(File::isFile)?.let {
             runCatching { parseJsonObjectFile(it) }.getOrNull()
         }
@@ -90,7 +106,7 @@ object LocalSaves {
                 child.name.toLongOrNull()?.let { ids.add(it) }
             }
         }
-        if (ids.isEmpty()) throw DtException("no downloaded saves were found under $assets")
+        if (!allowEmpty && ids.isEmpty()) throw DtException("no downloaded saves were found under $assets")
         // A broken entry must not hide the other games in the profile.
         ids.mapNotNull { id ->
             val raw = runCatching { entryObject(assets, id, root) }.getOrNull() ?: return@mapNotNull null
@@ -112,8 +128,15 @@ object LocalSaves {
                         SaveFormat.INCOMPLETE)
                 }
             }
-            LocalEntry(id, title, owner, files)
+            LocalEntry(id, title, owner, files, downloadedRevision(assets, id))
         }
+    }
+
+    // This field stays in the private per-entry manifest, outside the upload payload.
+    internal fun downloadedRevision(assets: File, id: Long): String? {
+        val local = File(assets, "$id/manifest.json")
+        if (!local.isFile) return null
+        return runCatching { parseJsonObjectFile(local).string("downloaded_revision") }.getOrNull()
     }
 
     private fun entryObject(assets: File, id: Long, root: JsonObject?): JsonObject {

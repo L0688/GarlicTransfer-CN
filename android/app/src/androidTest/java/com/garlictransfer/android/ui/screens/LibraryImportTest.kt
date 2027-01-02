@@ -6,6 +6,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
@@ -83,15 +84,47 @@ class LibraryImportTest {
             assertTrue(only.eligible && only.path.endsWith(second))
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(only.path))
             compose.onNodeWithText(only.path).performClick()
+            fun tap(resource: Int) {
+                val text = context.getString(resource)
+                if (!compose.onNodeWithText(text).isDisplayed()) {
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
+                }
+                compose.onNodeWithText(text).assertIsEnabled().performClick()
+            }
             compose.runOnIdle {
                 assertTrue(upload.ui.selectedMembers.single() == only)
                 assertTrue(upload.ui.profiles.isEmpty())
+            }
+            tap(R.string.upload_check_files)
+            compose.waitUntil(20_000) { upload.ui.validation != null && !upload.ui.checking }
+            assertTrue(upload.ui.validation!!.contains("SHA-256"))
+            assertTrue(upload.ui.validation!!.contains(second))
+            tap(R.string.library_close)
+            // Missing local user: both actions must give a precise reason and never start a server.
+            for (action in listOf(R.string.upload_snapshot_check, R.string.upload_start)) {
+                tap(action)
+                compose.onNodeWithText(context.getString(R.string.upload_needs_attention)).assertIsDisplayed()
+                assertTrue(upload.ui.problems.first().field == UploadField.HOST)
+                tap(R.string.upload_go_to)
+                compose.waitForIdle()
+                compose.onNodeWithText(context.getString(R.string.upload_fetch_users)).assertIsDisplayed()
+            }
+            tap(R.string.upload_manual_open)
+            compose.runOnIdle {
                 upload.owner("12345678")
                 upload.userName("Local")
-                upload.allowNew(true)
-                assertTrue(upload.ui.ready)
-                upload.prepare(false)
             }
+            tap(R.string.upload_snapshot_check)
+            assertTrue(upload.ui.problems.single().field == UploadField.NEW_GAME)
+            tap(R.string.upload_go_to)
+            tap(R.string.upload_new_check)
+            compose.runOnIdle {
+                assertTrue(upload.ui.ready)
+                upload.refresh()
+            }
+            compose.waitUntil(10_000) { !upload.ui.loading }
+            assertTrue(upload.ui.ready && upload.ui.allowNew)
+            tap(R.string.upload_snapshot_check)
             compose.waitUntil(20_000) { upload.ui.validation != null && !upload.ui.checking }
             assertTrue(upload.ui.validation!!.contains(second))
             assertTrue(!upload.ui.validation!!.contains(first))

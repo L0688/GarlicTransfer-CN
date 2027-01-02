@@ -482,12 +482,27 @@ object Metadata {
         return Pair(entries, readUsers(db))
     }
 
-    fun readUsers(db: SqlDb): List<ConsoleUser> =
-        db.query("SELECT user_id, user_name, login_id, online_id FROM user_info_tbl ORDER BY user_name") { row ->
+    fun readUsers(db: SqlDb): List<ConsoleUser> {
+        // Some older profiles lack either or both PSN fields. Never infer an account from a name.
+        val columns = db.query("PRAGMA table_info(user_info_tbl)") { it.getString(1)?.lowercase() }.toSet()
+        val uuid = if ("uuid" in columns) "uuid" else "NULL"
+        val account = if ("account_id" in columns) "account_id" else "NULL"
+        return db.query("SELECT user_id, user_name, login_id, online_id, $uuid, $account FROM user_info_tbl ORDER BY user_name") { row ->
             val id = row.getLong(0).toString(16).padStart(8, '0')
+            if (!USER_ID_REGEX.matches(id)) throw DtException("Invalid console user ID")
             val name = listOf(row.getString(1), row.getString(2), row.getString(3)).firstOrNull { !it.isNullOrEmpty() } ?: id
-            ConsoleUser(id = id, name = name)
+            ConsoleUser(id, name, psnAccount(row.getString(4), row.getString(5)))
         }
+    }
+
+    private fun psnAccount(uuid: String?, accountId: String?): String? {
+        val hex = uuid?.lowercase()
+        if (hex != null && hex.matches(Regex("[0-9a-f]{16}")) && hex != "0000000000000000") return hex
+        // SQLite may expose the high bit as a signed integer, or the full unsigned number as text.
+        val id = accountId ?: return null
+        val number = id.toLongOrNull()?.toULong() ?: id.toULongOrNull() ?: return null
+        return number.takeUnless { it == 0uL }?.toString(16)?.padStart(16, '0')
+    }
 
     internal fun resolveUploadLayout(
         row: DirEntryRow,

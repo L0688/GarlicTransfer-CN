@@ -1,5 +1,6 @@
 package com.garlictransfer.core.localsaves
 
+import com.garlictransfer.core.ConsoleUser
 import com.garlictransfer.core.DtException
 import com.garlictransfer.core.EntryKind
 import com.garlictransfer.core.gfp5.Gfp5
@@ -21,12 +22,26 @@ class UploadSnapshot private constructor(val assets: File, val entryIds: Set<Lon
 
     override fun close() { assets.deleteRecursively() }
 
+    /** Compare the frozen target and the current console profile with the identity shown to the user. */
+    fun checkDestination(dbFactory: SqlDbFactory, profile: File?, user: ConsoleUser) {
+        // A manual target has no console account mapping. Do not treat a generated UUID as one.
+        if (profile == null) return
+        LocalSaves.locked(profile) {
+            val source = File(profile, "metadata.db")
+            if (!source.isFile || !metadata.isFile) throw SaveException(SaveIssue.PROFILE)
+            val current = dbFactory.open(source).use { db -> Metadata.readUsers(db).singleOrNull { it.id == user.id } }
+            val frozen = dbFactory.open(metadata).use { db -> Metadata.readUsers(db).singleOrNull() }
+            if (current != user || frozen != user) throw SaveException(SaveIssue.IDENTITY)
+        }
+    }
+
     fun verify(dbFactory: SqlDbFactory, owner: String, ids: Set<Long>) {
         if (!metadata.isFile || parseJsonObjectFile(manifest).keys != ids.map { it.toString() }.toSet()) {
             throw DtException("Snapshot manifest does not match the requested entries")
         }
         dbFactory.open(metadata).use { db ->
-            val entries = Metadata.readInventory(db, ids).first
+            val (entries, users) = Metadata.readInventory(db, ids)
+            if (users.singleOrNull()?.id?.equals(owner, true) != true) throw SaveException(SaveIssue.IDENTITY)
             if (entries.map { it.id }.toSet() != ids || entries.size != ids.size) throw DtException("Snapshot entry mismatch")
             val totals = mutableMapOf<String, Long>()
             for (row in entries) {
@@ -64,7 +79,18 @@ class UploadSnapshot private constructor(val assets: File, val entryIds: Set<Lon
             if (!source.isFile || entryIds.isEmpty() || entryIds.distinct().size != entryIds.size) {
                 throw DtException("Missing metadata or invalid upload selection")
             }
-            val entries = entryIds.map { LocalSaves.checked(profile, it) }
+            val owner = Metadata.validateUser(userId, userName)
+            val revisions = dbFactory.open(source).use { Game.revisions(it) }
+            val entries = entryIds.map { id ->
+                check()
+                val entry = LocalSaves.checked(profile, id)
+                val first = entry.files.first()
+                val game = LocalSaves.saveGame(first.path, first.file)
+                if (game.owner != owner) throw SaveException(SaveIssue.IDENTITY, game.title)
+                val downloaded = LocalSaves.downloadedRevision(profile, id)
+                if (downloaded != null && revisions[game] != downloaded) throw SaveException(SaveIssue.CHANGED, game.title)
+                entry
+            }
             cache.mkdirs()
             val size = entries.sumOf { e -> e.files.sumOf { changes[SaveKey(e.entryId, it.file)]?.size ?: it.size } }
             requireSpace(cache, source.length() + size + 1024 * 1024)
@@ -135,15 +161,14 @@ class UploadSnapshot private constructor(val assets: File, val entryIds: Set<Lon
                 return LocalSaves.locked(profile) {
                     val dbFile = File(profile, "metadata.db")
                     if (!dbFile.isFile) throw SaveException(SaveIssue.PROFILE)
-                    val (catalog, users) = dbFactory.open(dbFile).use { Metadata.readInventory(it, emptySet()) }
-                    if (users.none { it.id.equals(owner, true) }) throw SaveException(SaveIssue.IDENTITY)
-                    val expected = game.expectedEntries(catalog)
-                    val local = try {
-                        LocalSaves.inventory(profile).filter { it.game == game }
-                    } catch (failure: DtException) {
-                        if (failure.message?.startsWith("no downloaded saves") == true) emptyList() else throw failure
+                    val (inventory, revisions) = dbFactory.open(dbFile).use { db ->
+                        Metadata.readInventory(db, emptySet()) to Game.revisions(db)
                     }
-                    if (expected.isEmpty() && local.isEmpty() && allowNew) {
+                    val (catalog, users) = inventory
+                    if (users.singleOrNull { it.id.equals(owner, true) } == null) throw SaveException(SaveIssue.IDENTITY)
+                    val expected = game.expectedEntries(catalog)
+                    val local = LocalSaves.inventory(profile, allowEmpty = true).filter { it.game == game }
+                    if (expected.isEmpty() && local.isEmpty() && game !in revisions && allowNew) {
                         return@locked external(dbFactory, dbFile, game, userName, images, cache, check)
                     }
                     if (expected.isEmpty() || expected != local.map { it.id }.toSet() || local.any { !it.complete }) {

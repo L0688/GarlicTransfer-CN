@@ -19,9 +19,9 @@
 
     <string name="console_back">返回</string>
     <string name="console_identity_title">确认主机用户身份</string>
-    <string name="console_identity_body">PS5 只会响应包含其某个用户的传输（Data Transfer）请求。十进制 PSN 账号 ID 用于标识这台主机上的用户档案。</string>
+    <string name="console_identity_body">使用这台 PS5 上已登录用户的 PSN 账号 ID。浏览时会为这台主机记住输入。</string>
     <string name="console_identity_account">PSN 账号 ID</string>
-    <string name="console_identity_account_hint">例如 1234567890123456789</string>
+    <string name="console_identity_account_hint">十进制、十六进制或 Base64</string>
     <string name="console_identity_pairing">使用已保存的配对前缀</string>
     <string name="console_identity_metadata">使用元数据所有者</string>
     <string name="console_browse">浏览存档</string>
@@ -34,8 +34,8 @@
     <string name="console_pair">配对此 PS5（实验性）</string>
     <string name="console_pair_cancel">取消配对</string>
     <string name="console_pair_hint">配对需要监听传输端口；在大多数设备上，这需要与上传相同的 root 权限。</string>
-    <string name="console_account_invalid">请输入机主用户的 PSN 账号 ID：十进制数字，或桌面应用中的 16 位十六进制字符。</string>
-    <string name="console_identity_account_support">十进制数，或 16 位十六进制字符。会为这台 PS5 记住。</string>
+    <string name="console_account_invalid">PSN 账号 ID 无效。请粘贴非零的 64 位十进制数、16 位十六进制或完整的 Base64（末尾有 =）。</string>
+    <string name="console_identity_account_support">可直接粘贴十进制、16 位十六进制或 Base64。纯数字按十进制识别，纯数字的十六进制请加 0x。</string>
     <string name="console_done">会话已关闭。主机正在重启。待主机回到主屏幕后，再重新浏览。</string>
     <string name="console_select_all">全选</string>
     <string name="console_select_all_saves">全选存档</string>
@@ -74,7 +74,7 @@
     <string name="root_grant">授予 root</string>
     <string name="root_requesting">正在等待 root 授权提示…</string>
     <string name="root_granted">已获得 root</string>
-    <string name="upload_pick_user">以哪个用户发送</string>
+    <string name="upload_pick_user">请选择这台 PS5 上的本地用户</string>
     <string name="upload_pick_saves">已下载条目（整条上传）</string>
     <string name="upload_start">开始传输</string>
     <string name="upload_stop">停止传输</string>
@@ -89,7 +89,7 @@
     <string name="upload_state_transfer">主机已连接 — 正在传输</string>
     <string name="upload_state_disconnect">存档数据已发送。正在等待主机断开连接…</string>
     <string name="upload_state_reboot">已请求重启。正在等待主机重新连接…</string>
-    <string name="upload_no_users">此档案的元数据中未找到用户。</string>
+    <string name="upload_no_users">该主机档案中没有用户。请从 PS5 重新获取用户信息。</string>
 
     <string name="root_dialog_title">需要 root 权限</string>
     <string name="root_dialog_body">上传会将本设备变为传输源。主机会通过 TCP 1004 和 TCP 1005 回连，发现服务会监听 UDP 1006——这些都是 1024 以下的端口，Android 会保留它们。在大多数设备上需要 root（Magisk/KernelSU）：GarlicTransfer 将以 root 身份执行 sysctl -w net.ipv4.ip_unprivileged_port_start=1004，只开放传输所需端口，并在结束后恢复原值。没有 root 时，只有内核本身允许低端口，传输才能进行。</string>
@@ -139,17 +139,17 @@
     <string name="help_title">如何使用 GarlicTransfer</string>
     <string name="help_intro">在 PS5 和这台手机之间复制存档，无需破解 PS5。首次使用时，请按顺序完成以下步骤。</string>
     <string name="help_need_title">准备工作</string>
-    <string name="help_need_body">• 这台手机与 PS5 连接同一 Wi-Fi。\n• PS5 处于主屏幕，且其用户已登录 PSN。\n• GarlicSaves 密钥：设置 → 连接 GarlicSaves。免费传输目前在滚动 12 小时窗口内允许 15 次 PPR 请求，共享队列最多可容纳 500 个等待中的存档任务。\n• GarlicSaves 的 Priority 套餐价格为每月 $5、120 天 $15 或 365 天 $39.99，均包含 25 GB 云备份。Personal Priority 每分钟最多允许 15 个任务（含 PPR），并支持 2 个进行中的存档任务。\n• root，仅在向 PS5 上传存档时需要。下载存档无需 root。</string>
+    <string name="help_need_body">• 这台手机与 PS5 连接同一 Wi-Fi。\n• PS5 处于主屏幕，且其用户已登录 PSN。\n• GarlicSaves 密钥：设置 → 连接 GarlicSaves。免费传输目前在滚动 12 小时窗口内允许 15 次 PPR 请求，共享队列最多可容纳 500 个等待中的存档任务。\n• GarlicSaves 的 Priority 套餐价格为每月 $5、120 天 $15 或 365 天 $39.99，均包含 25 GB 云备份。Personal Priority 每分钟最多允许 15 个任务（含 PPR），并支持 2 个进行中的存档任务。\n• 下载和离线检查无需 Root。实际发起回传时，手机开放端口可能需要 Root。</string>
     <string name="help_find_title">查找你的 PS5</string>
     <string name="help_find_body">① 点击“搜索主机”。\n② 没找到？输入 PS5 的 IP 地址（PS5：设置 → 网络 → 连接状态 → IPv4 地址），然后点击“添加”。\n③ 点击你的 PS5。</string>
     <string name="help_browse_title">下载存档</string>
     <string name="help_browse_body">① 输入要下载存档的 PS5 用户的 PSN 账号 ID。\n② 点击“浏览存档”。\n③ 当应用提示时，短按一次 PS5 电源键，直到听到提示音。\n④ 勾选存档，然后点击“下载所选”。</string>
     <string name="help_library_title">你的存档</string>
     <string name="help_library_body">① 点“导入存档”，选文件、ZIP 或文件夹。可勾选其中一项或全部导入，无需先下载。\n② 打开导入记录可替换其中一个文件或选择已下载槽位。卸载前请导出要保留的存档。\n③ 加解密需要已授权的 GarlicSaves 服务，每批发送前都会列出文件并要求确认。</string>
-    <string name="help_upload_title">上传存档到 PS5（root）</string>
-    <string name="help_upload_body">① 在“上传”页展开导入记录，选择 PS5 镜像，或选择已下载条目。\n② 选定用户，核对游戏 ID。如果主机已有存档，请先完整下载。\n③ 先校验离线回传快照，备份后再点“开始传输”。开放端口可能需要 Root。\n④ 在 PS5 进入设置 → 系统 → 系统软件 → 数据传输 → 继续 → GarlicTransfer。</string>
+    <string name="help_upload_title">上传存档到 PS5</string>
+    <string name="help_upload_body">① 在“上传”展开导入记录，选择文件。点“检查所选存档”可先检查文件。\n② 填写 PSN 账号 ID，点“从 PS5 获取用户信息”。已有档案可直接选择本地用户。核对游戏 ID。\n③ 主机已有存档时先完整下载。没有该游戏的存档时，须确认只发送所选镜像。玩家资料和设置需单独确认。\n④ 校验离线回传快照，备份并核对信息后再开始传输。手机开放端口可能需要 Root。\n⑤ 在 PS5 进入设置 → 系统 → 系统软件 → 数据传输 → 继续 → GarlicTransfer。</string>
     <string name="help_trouble_title">遇到问题？</string>
-    <string name="help_trouble_body">• 卡在 “Waking … for Data Transfer” 然后 “Retrying”：请在 GarlicSaves 账号中查看剩余 PPR 额度。如果服务繁忙，请稍后再试。\n• 找不到 PS5：是否连接同一 Wi-Fi？在手机虚拟机（Anderium、Waydroid…）中，请输入 PS5 的 IP 地址。\n• 即使有 root 仍显示 “Port blocked”：在“上传”页点击“授予 root”，并在 Magisk 中允许该应用。\n• 结果 0x6：PS5 用户未登录 PSN。\n• “Root was refused or not answered”：KernelSU 和 APatch 不会弹出提示，请在它们的超级用户标签页中启用该应用。在 Magisk → 设置 中，超级用户访问必须允许应用，自动响应必须设为“提示”。\n• 旧款手机（提示 “no ip_unprivileged_port_start setting”）：应用会改用 iptables 转发端口。如果仍然失败，此手机无法上传：请使用 PC 版。\n• 寻求帮助时：勾选日志上方的“技术详情”，然后点击“复制日志”。</string>
+    <string name="help_trouble_body">• 卡在 “Waking … for Data Transfer” 然后 “Retrying”：请在 GarlicSaves 账号中查看剩余 PPR 额度。如果服务繁忙，请稍后再试。\n• 找不到 PS5：是否连接同一 Wi-Fi？在手机虚拟机（Anderium、Waydroid…）中，请输入 PS5 的 IP 地址。\n• 即使有 root 仍显示 “Port blocked”：请在确认传输后的权限提示中选择 Root，并在手机的 Root 管理器里允许该应用。\n• 结果 0x6：PS5 用户未登录 PSN。\n• “Root was refused or not answered”：KernelSU 和 APatch 不会弹出提示，请在它们的超级用户标签页中启用该应用。在 Magisk → 设置 中，超级用户访问必须允许应用，自动响应必须设为“提示”。\n• 旧款手机（提示 “no ip_unprivileged_port_start setting”）：应用会改用 iptables 转发端口。如果仍然失败，此手机无法上传：请使用 PC 版。\n• 寻求帮助时：勾选日志上方的“技术详情”，然后点击“复制日志”。</string>
     <string name="root_denied_magisk">Magisk 拒绝了请求或未响应。在 Magisk → 超级用户 中，如果列表里有 GarlicTransfer，请将其开启。在 Magisk → 设置 中，超级用户访问必须允许应用，自动响应必须设为“提示”。然后再次点击“授予 root”。</string>
     <string name="root_denied_manual">%1$s 从不弹出提示：打开 %1$s → 超级用户，开启 GarlicTransfer，然后再次点击“授予 root”。</string>
     <string name="settings_pair_wait">配对最长等待时间</string>
@@ -174,7 +174,7 @@
     <string name="session_waking">正在唤醒 %1$s 以进行数据传输</string>
     <string name="session_encrypted_channel">加密通道：%1$s</string>
     <string name="session_protocol_version">协议版本：0x%1$s；body 固件：0x%2$s</string>
-    <string name="session_first_browse_account">这台主机首次浏览需要机主用户的 PSN 账号 ID：旧版捕获的身份属于 %1$s，而不是 %2$s。请输入十进制账号 ID，或先配对此 PS5。</string>
+    <string name="session_first_browse_account">此前保存的身份属于主机 %1$s。首次浏览目标 PS5（%2$s）请填写 PSN 账号 ID，或先与该主机配对。</string>
     <string name="session_hardware_id">电源请求硬件 ID：%1$s</string>
     <string name="session_approving_transfer">正在主机上确认数据传输</string>
     <string name="session_power_request_closed">PS5 在电源请求期间关闭了数据传输通道（%1$s）。请确认 PS5 用户及其账号 ID 正确，然后重试。</string>
@@ -408,16 +408,16 @@
     <string name="upload_collapse">收起</string>
     <string name="upload_manage_import">替换与加解密</string>
     <string name="upload_all_images">全选可上传镜像</string>
-    <string name="upload_ineligible">只能直接上传已识别的 PS5 镜像。未加密目录请先加密，其他文件可在存档库查看或导出。</string>
+    <string name="upload_ineligible">所有文件都能勾选检查。未加密的工作目录需先加密，未知或不完整的文件不能直接回传。</string>
     <string name="upload_import_target">上传目标</string>
     <string name="upload_title">游戏 ID，例如 PPSA01547</string>
     <string name="upload_title_hint">请输入目标 PS5 游戏 ID，由 PPSA 和 5 位数字组成。</string>
-    <string name="upload_choose_owner">请先选择目标用户，或填写主机本地用户 ID 和名称。</string>
-    <string name="upload_manual_hint">还没有主机档案。请核实 PS5 本地用户 ID 和名称。不要填写 PSN 账号 ID。</string>
+    <string name="upload_choose_owner">请从 PS5 获取用户信息。已知本地用户 ID 和名称时也可展开高级选项。</string>
+    <string name="upload_manual_hint">仅在已核实主机上的本地 ID 和用户名时使用。手动模式无法核对 PSN 归属和主机目录，请勿截取账号数字。</string>
     <string name="upload_owner_id">本地用户 ID（8 位十六进制）</string>
     <string name="upload_owner_name">本地用户名</string>
     <string name="upload_new_check">我已核实目标用户在主机上没有该游戏的存档，确认只发送所选文件</string>
-    <string name="upload_new_hint">没有可合并的记录。若主机上已有存档，请先下载最新完整存档，避免丢失其他槽位。</string>
+    <string name="upload_new_hint">没有可合并的记录。请核实主机确无该游戏的存档后勾选确认。已有存档请先完整下载。</string>
     <string name="upload_new_ready">将仅用所选镜像创建新游戏条目。请先核对游戏、用户和文件名。</string>
     <string name="upload_merge_ready">将按路径合并到最新下载的完整游戏副本。未选中的槽位随完整条目一起发送。</string>
     <string name="upload_one_game">请一次只勾选同一用户、同一游戏的镜像。</string>
@@ -427,4 +427,55 @@
     <string name="upload_confirm_risk">本次将发送上述完整条目，可能覆盖主机上的新进度。请确认已备份并核对用户、游戏及存档版本。</string>
 
     <string name="library_actions">返回操作区</string>
+
+    <string name="psn_normalized">已识别为 %1$s\n十六进制 0x%2$s</string>
+    <string name="upload_account_hint">粘贴 PSN 账号 ID 可自动匹配当前主机的用户。已有档案也可以直接按用户名选择。</string>
+    <string name="upload_clear_psn">清空 PSN 账号，手选用户</string>
+    <string name="upload_psn_found">所选本地用户与 PSN 账号一致。</string>
+    <string name="upload_psn_mismatch">这台 PS5 的用户目录里找不到该 PSN 账号。请核对主机和输入，或重新读取目录。</string>
+    <string name="upload_psn_unavailable">此档案缺少部分 PSN 账号信息，无法自动匹配。请重新读取，或清空账号后按本地用户名选择。</string>
+    <string name="upload_ambiguous_psn">同一个 PSN 账号对应多个本地用户，请在列表中选择目标用户。</string>
+    <string name="upload_fetch_users">从 PS5 获取用户信息</string>
+    <string name="upload_fetch_hint">连接同一网络，选择目标 PS5，再点“读取用户目录”。按提示在主机上确认。只读取目录就能获得用户信息，无需先下载游戏存档。</string>
+    <string name="upload_read_directory">读取用户目录</string>
+    <string name="upload_got_users">已读取 %1$d 个本地用户</string>
+    <string name="upload_use_hint">可以直接返回上传页。如果主机已有目标游戏的存档，请先在下方完整下载。返回不会重启主机。</string>
+    <string name="upload_use_users">使用这些用户并返回上传</string>
+    <string name="upload_other_session">另一台 PS5 正在连接、配对或浏览。请先在“发现”中处理该会话，再选择其他主机。</string>
+    <string name="upload_host_changed">响应的主机与所选 PS5 不一致。请重新发现并核对主机 ID。</string>
+    <string name="upload_pick_host">请先选择目标 PS5 主机档案。</string>
+    <string name="upload_profile_unreadable">无法读取主机档案。请重新获取用户信息。仍可单独检查导入的文件。</string>
+    <string name="upload_local_explain">本地用户 ID 是这台 PS5 分配的 8 位十六进制编号，用来定位存档目录。无法从 PSN 账号 ID 换算。</string>
+    <string name="upload_manual_open">高级选项 · 手动填写本地用户</string>
+    <string name="upload_manual_close">收起高级选项并停用手动目标</string>
+    <string name="upload_local_invalid">请填写 8 位十六进制本地用户 ID，或返回上方从 PS5 获取。</string>
+    <string name="upload_name_missing">请填写该本地用户在 PS5 上的名称。</string>
+    <string name="upload_manual_target">手动指定，未核对主机</string>
+    <string name="upload_host_summary">目标主机 %1$s</string>
+    <string name="upload_complete_download">此游戏缺少完整下载，或主机目录与本地副本不一致。请从该 PS5 重新下载此用户的全部最新存档条目。</string>
+    <string name="upload_need_image">所选内容中有无法直接上传的文件。可先检查文件，在“替换与加解密”中加密完整工作目录，再选择生成的 PS5 镜像。</string>
+    <string name="upload_not_ps5">请只选择同一 PS5 游戏的镜像，游戏 ID 应为 PPSA 加 5 位数字。</string>
+    <string name="upload_select_any">请展开已导入的文件夹或 ZIP 勾选存档，或选择已下载的条目。</string>
+    <string name="upload_check_files">检查所选存档</string>
+    <string name="upload_files_checked">已在本机核对 %1$d 个文件的路径、大小和 SHA-256，共 %2$s。以下为格式识别结果。本次未生成回传快照。</string>
+    <string name="upload_check_more">另有 %1$d 个文件已检查。</string>
+    <string name="upload_overview">上传准备</string>
+    <string name="upload_files_label">存档</string>
+    <string name="upload_host_label">目标 PS5</string>
+    <string name="upload_user_label">本地用户</string>
+    <string name="upload_garlic_label">GarlicSaves</string>
+    <string name="upload_game_label">游戏 ID</string>
+    <string name="upload_optional">可选，用于匹配</string>
+    <string name="upload_pending">待选择或填写</string>
+    <string name="upload_invalid">格式有误</string>
+    <string name="upload_service_saved">已配置，未联网验证</string>
+    <string name="upload_service_missing">未配置，离线可用</string>
+    <string name="upload_service_local">使用本地服务</string>
+    <string name="upload_offline_hint">检查文件和校验快照都在手机上完成，无需 GarlicSaves 或 Root。实际传输前会再次确认并检查端口。</string>
+    <string name="upload_form_ready">所需信息已填齐，可以校验离线快照。</string>
+    <string name="upload_needs_attention">还需要完成以下步骤</string>
+    <string name="upload_go_to">前往处理</string>
+    <string name="upload_reading">正在读取存档和主机档案…</string>
+
+    <string name="upload_stale">主机目录显示存档有更新。请完整下载最新条目后再校验快照或回传。</string>
 </resources>

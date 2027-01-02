@@ -19,9 +19,9 @@
 
     <string name="console_back">Back</string>
     <string name="console_identity_title">Identify the console owner</string>
-    <string name="console_identity_body">The PS5 only answers a Data Transfer request that names one of its users. The decimal PSN account ID identifies the owner profile on this console.</string>
+    <string name="console_identity_body">Use the PSN account ID of a user signed in on this PS5. Browsing remembers it for this console.</string>
     <string name="console_identity_account">PSN account ID</string>
-    <string name="console_identity_account_hint">e.g. 1234567890123456789</string>
+    <string name="console_identity_account_hint">Decimal, hexadecimal or Base64</string>
     <string name="console_identity_pairing">Use saved pairing prefix</string>
     <string name="console_identity_metadata">Use metadata owner</string>
     <string name="console_browse">Browse saves</string>
@@ -34,8 +34,8 @@
     <string name="console_pair">Pair this PS5 once (experimental)</string>
     <string name="console_pair_cancel">Cancel pairing</string>
     <string name="console_pair_hint">Pairing listens on the transfer ports; on most devices that needs the same root access as uploading.</string>
-    <string name="console_account_invalid">Enter the owner\'s PSN account ID: the decimal number, or the 16 hexadecimal characters from the desktop app.</string>
-    <string name="console_identity_account_support">Decimal, or 16 hexadecimal characters. Kept for this PS5.</string>
+    <string name="console_account_invalid">Enter a nonzero 64-bit PSN account ID in decimal, 16 hexadecimal digits or complete Base64 ending in =.</string>
+    <string name="console_identity_account_support">Paste decimal, 16 hexadecimal digits or Base64. Digits alone are decimal. Prefix numeric hex with 0x.</string>
     <string name="console_done">Session closed. The console is rebooting. Browse again when it is back on its home screen.</string>
     <string name="console_select_all">Select all</string>
     <string name="console_select_all_saves">Select all saves</string>
@@ -75,7 +75,7 @@
     <string name="root_grant">Grant root</string>
     <string name="root_requesting">Waiting for the root prompt…</string>
     <string name="root_granted">Root granted</string>
-    <string name="upload_pick_user">Send as user</string>
+    <string name="upload_pick_user">Select a local user on this PS5</string>
     <string name="upload_pick_saves">Downloaded entries (send in full)</string>
     <string name="upload_start">Start transfer</string>
     <string name="upload_stop">Stop transfer</string>
@@ -90,7 +90,7 @@
     <string name="upload_state_transfer">Console connected — transfer in progress</string>
     <string name="upload_state_disconnect">Save data sent. Waiting for the console to disconnect…</string>
     <string name="upload_state_reboot">Reboot requested. Waiting for the console to reconnect…</string>
-    <string name="upload_no_users">No users found in this profile\'s metadata.</string>
+    <string name="upload_no_users">No users in this profile. Get users from the PS5 again.</string>
 
     <string name="root_dialog_title">Root access required</string>
     <string name="root_dialog_body">Upload turns this device into the transfer source. The console connects back on TCP 1004 and TCP 1005, and discovery listens on UDP 1006 — ports below 1024, which Android reserves. On most devices this needs root (Magisk/KernelSU): GarlicTransfer will run sysctl -w net.ipv4.ip_unprivileged_port_start=1004 as root so only the transfer ports are opened, and restore it afterwards. Without root, the transfer can only proceed if your kernel already allows low ports.</string>
@@ -140,17 +140,17 @@
     <string name="help_title">How to use GarlicTransfer</string>
     <string name="help_intro">Copy saves between your PS5 and this phone, without jailbreaking the PS5. The first time, follow the steps in order.</string>
     <string name="help_need_title">What you need</string>
-    <string name="help_need_body">• This phone and the PS5 on the same Wi-Fi.\n• The PS5 on its home screen, with its user signed in to PSN.\n• A GarlicSaves key: Settings → Connect GarlicSaves. Free transfers currently allow 15 PPR requests per rolling 12 hours. The shared queue holds up to 500 waiting save jobs.\n• Priority plans on GarlicSaves cost $5 monthly, $15 for 120 days or $39.99 for 365 days. Each includes 25 GB of cloud backups. Personal Priority allows up to 15 jobs per minute including PPR, with 2 active save jobs.\n• Root, only to upload saves to the PS5. Downloading saves works without root.</string>
+    <string name="help_need_body">• This phone and the PS5 on the same Wi-Fi.\n• The PS5 on its home screen, with its user signed in to PSN.\n• A GarlicSaves key: Settings → Connect GarlicSaves. Free transfers currently allow 15 PPR requests per rolling 12 hours. The shared queue holds up to 500 waiting save jobs.\n• Priority plans on GarlicSaves cost $5 monthly, $15 for 120 days or $39.99 for 365 days. Each includes 25 GB of cloud backups. Personal Priority allows up to 15 jobs per minute including PPR, with 2 active save jobs.\n• Downloads and offline checks work without root. Opening ports during a transfer may require root.</string>
     <string name="help_find_title">Find your PS5</string>
     <string name="help_find_body">① Tap Discover consoles.\n② Not found? Type the PS5 IP address (on the PS5: Settings → Network → Connection status → IPv4 address), then tap Add.\n③ Tap your PS5.</string>
     <string name="help_browse_title">Download saves</string>
     <string name="help_browse_body">① Type the PSN account ID of the PS5 user whose saves you want.\n② Tap Browse saves.\n③ When the app asks, press the PS5 power button briefly, once, until it beeps.\n④ Tick the saves, then tap Download selected.</string>
     <string name="help_library_title">Your saves</string>
     <string name="help_library_body">1. Import files, ZIPs or folders. Choose individual files or import them all without downloading anything first.\n2. Open an import to replace a member or choose downloaded slots. Export your saves before uninstalling.\n3. Encryption and decryption require authorized GarlicSaves access. Review all files before confirming each batch.</string>
-    <string name="help_upload_title">Upload a save to the PS5 (root)</string>
-    <string name="help_upload_body">1. Expand an import on Upload and choose PS5 images, or select downloaded entries.\n2. Check the user and game ID. Download a complete copy first if the game is already on the console.\n3. Check the offline snapshot, back up the saves and start the transfer. Opening ports may require root.\n4. On PS5 go to Settings → System → System Software → Data Transfer → Continue → GarlicTransfer.</string>
+    <string name="help_upload_title">Upload saves to PS5</string>
+    <string name="help_upload_body">1. On Upload, expand an import and choose files. Check selected files works offline.\n2. Enter the PSN ID and tap Get users from PS5, or choose a local user from an existing profile. Verify the game ID.\n3. Download all existing saves first. For a new game, confirm sending just the selected images. Player and settings files need separate consent.\n4. Verify the offline snapshot, back up and confirm before starting. Opening ports may need root.\n5. On PS5 go to Settings → System → System Software → Data Transfer → Continue → GarlicTransfer.</string>
     <string name="help_trouble_title">Something is wrong?</string>
-    <string name="help_trouble_body">• Stuck on “Waking … for Data Transfer”, then “Retrying”: Check your remaining PPR allowance in your GarlicSaves account. If the service is busy, try again later.\n• The PS5 is not found: same Wi-Fi? In a phone VM (Anderium, Waydroid…), type the PS5 IP address.\n• “Port blocked” even with root: tap Grant root on Upload and allow the app in Magisk.\n• Result 0x6: the PS5 user is not signed in to PSN.\n• “Root was refused or not answered”: KernelSU and APatch never show a popup, turn the app on in their Superuser tab. In Magisk → Settings, Superuser access must allow apps and Automatic response must be Prompt.\n• Older phones (“no ip_unprivileged_port_start setting”): the app sends the ports through iptables instead. If that fails too, uploads cannot work on this phone: use the PC app.\n• Asking for help: tick Technical details above the log, then Copy log.</string>
+    <string name="help_trouble_body">• Stuck on “Waking … for Data Transfer”, then “Retrying”: Check your remaining PPR allowance in your GarlicSaves account. If the service is busy, try again later.\n• The PS5 is not found: same Wi-Fi? In a phone VM (Anderium, Waydroid…), type the PS5 IP address.\n• “Port blocked” even with root: choose root when prompted after confirming the transfer, then allow the app in your root manager.\n• Result 0x6: the PS5 user is not signed in to PSN.\n• “Root was refused or not answered”: KernelSU and APatch never show a popup, turn the app on in their Superuser tab. In Magisk → Settings, Superuser access must allow apps and Automatic response must be Prompt.\n• Older phones (“no ip_unprivileged_port_start setting”): the app sends the ports through iptables instead. If that fails too, uploads cannot work on this phone: use the PC app.\n• Asking for help: tick Technical details above the log, then Copy log.</string>
     <string name="root_denied_magisk">Magisk refused or did not answer. In Magisk → Superuser, turn GarlicTransfer on if it is listed. In Magisk → Settings, Superuser access must allow apps, and Automatic response must be Prompt. Then tap Grant root again.</string>
     <string name="root_denied_manual">%1$s never shows a popup: open %1$s → Superuser, turn GarlicTransfer on, then tap Grant root again.</string>
     <string name="settings_pair_wait">Pairing waits up to</string>
@@ -175,7 +175,7 @@
     <string name="session_waking">Waking %1$s for Data Transfer</string>
     <string name="session_encrypted_channel">Encrypted channel: %1$s</string>
     <string name="session_protocol_version">Protocol version: 0x%1$s; body firmware: 0x%2$s</string>
-    <string name="session_first_browse_account">The first browse of this console needs the owner\'s PSN account ID: the legacy captured identity belongs to %1$s, not %2$s. Enter the decimal account ID, or pair with this PS5 first.</string>
+    <string name="session_first_browse_account">The saved identity belongs to console %1$s. Enter a PSN account ID for the first browse of PS5 %2$s or pair with it first.</string>
     <string name="session_hardware_id">Power request hardware ID: %1$s</string>
     <string name="session_approving_transfer">Approving Data Transfer on the console</string>
     <string name="session_power_request_closed">The PS5 closed the data transfer channel during the power request (%1$s). Check that the PS5 user and its account ID are correct, then try again.</string>
@@ -409,16 +409,16 @@
     <string name="upload_collapse">Collapse</string>
     <string name="upload_manage_import">Manage or process</string>
     <string name="upload_all_images">Select all eligible images</string>
-    <string name="upload_ineligible">Select recognized PS5 images to upload. Encrypt readable workspaces first. View or export other files in Library.</string>
+    <string name="upload_ineligible">Select any file to check it. Encrypt readable workspaces first. Unknown or incomplete files cannot be transferred directly.</string>
     <string name="upload_import_target">Destination</string>
     <string name="upload_title">Game ID, e.g. PPSA01547</string>
     <string name="upload_title_hint">Enter the PS5 game ID, PPSA followed by five digits.</string>
-    <string name="upload_choose_owner">Choose a user or enter the local console user ID and name.</string>
-    <string name="upload_manual_hint">No console profile is available. Check the local user ID and name on your PS5. The PSN account ID is different.</string>
+    <string name="upload_choose_owner">Get users from PS5, or open advanced options if you know the local ID and username.</string>
+    <string name="upload_manual_hint">Use only a verified local ID and username from this PS5. Manual mode cannot verify the PSN mapping or console catalog. Never truncate an account ID.</string>
     <string name="upload_owner_id">Local user ID (8 hexadecimal digits)</string>
     <string name="upload_owner_name">Local username</string>
     <string name="upload_new_check">I verified this user has no save for this game on the console. Send just the selected files.</string>
-    <string name="upload_new_hint">There is no local record to merge with. If this game exists on the console, download a complete current copy first to protect other slots.</string>
+    <string name="upload_new_hint">No matching entry is available. Check the box only after verifying the console has no saves for this game. Download any existing saves first.</string>
     <string name="upload_new_ready">A new entry will contain only these images. Verify the game, user and filenames.</string>
     <string name="upload_merge_ready">Selected paths will be merged into a copy of the downloaded game. The complete entries include all other slots.</string>
     <string name="upload_one_game">Choose images for one user and one game at a time.</string>
@@ -428,4 +428,55 @@
     <string name="upload_confirm_risk">Sending complete entries may overwrite newer console progress. Confirm your backup, user, game and save versions first.</string>
 
     <string name="library_actions">Actions</string>
+
+    <string name="psn_normalized">Recognized as %1$s\nHexadecimal 0x%2$s</string>
+    <string name="upload_account_hint">Paste a PSN account ID to match a user on this PS5. You can also choose a user by name from a saved profile.</string>
+    <string name="upload_clear_psn">Clear PSN ID to select a user</string>
+    <string name="upload_psn_found">The selected console user matches the PSN account.</string>
+    <string name="upload_psn_mismatch">No user on this PS5 matches that PSN account. Check the console and ID or refresh the directory.</string>
+    <string name="upload_psn_unavailable">Some users have no PSN information in this profile. Read the directory again, or clear the PSN ID and select a user by name.</string>
+    <string name="upload_ambiguous_psn">Several local users match this PSN account. Select the intended user in the list.</string>
+    <string name="upload_fetch_users">Get users from PS5</string>
+    <string name="upload_fetch_hint">Join the same network, choose your PS5 and tap Read user directory. Follow the prompt on the console. You can read users without downloading game saves.</string>
+    <string name="upload_read_directory">Read user directory</string>
+    <string name="upload_got_users">Read %1$d local users</string>
+    <string name="upload_use_hint">You can return to Upload now. For a game with existing saves, download all its entries below first. Returning does not restart the PS5.</string>
+    <string name="upload_use_users">Use these users and return to Upload</string>
+    <string name="upload_other_session">Another PS5 session is active. Finish browsing or pairing in Discover before choosing another console.</string>
+    <string name="upload_host_changed">A different PS5 responded. Discover consoles again and verify the console ID.</string>
+    <string name="upload_pick_host">Select the target PS5 profile.</string>
+    <string name="upload_profile_unreadable">Unable to read the profile. Get users from the PS5 again. Imported files can still be checked.</string>
+    <string name="upload_local_explain">The PS5 assigns each local user an 8-digit hexadecimal ID for the save directory. It cannot be calculated from the PSN ID.</string>
+    <string name="upload_manual_open">Advanced · Enter a local user manually</string>
+    <string name="upload_manual_close">Close advanced options and disable manual target</string>
+    <string name="upload_local_invalid">Enter the local user ID as 8 hexadecimal digits, or read it from the PS5 above.</string>
+    <string name="upload_name_missing">Enter this local username as shown on the PS5.</string>
+    <string name="upload_manual_target">Manual, console unverified</string>
+    <string name="upload_host_summary">Target console %1$s</string>
+    <string name="upload_complete_download">The download is incomplete or conflicts with the console catalog. Download all current entries for this user and game from the PS5.</string>
+    <string name="upload_need_image">Some selected files cannot be uploaded directly. Check the files, encrypt complete workspaces in Replace and process, then choose the resulting PS5 images.</string>
+    <string name="upload_not_ps5">Select images for one PS5 game with an ID of PPSA followed by 5 digits.</string>
+    <string name="upload_select_any">Expand an import and tick files, or choose a downloaded entry.</string>
+    <string name="upload_check_files">Check selected files</string>
+    <string name="upload_files_checked">Checked paths, sizes and SHA-256 for %1$d files (%2$s) locally. Detected formats follow. No transfer snapshot was created.</string>
+    <string name="upload_check_more">Checked %1$d more files.</string>
+    <string name="upload_overview">Prepare upload</string>
+    <string name="upload_files_label">Saves</string>
+    <string name="upload_host_label">Target PS5</string>
+    <string name="upload_user_label">Local user</string>
+    <string name="upload_garlic_label">GarlicSaves</string>
+    <string name="upload_game_label">Game ID</string>
+    <string name="upload_optional">Optional for matching</string>
+    <string name="upload_pending">Select or enter</string>
+    <string name="upload_invalid">Invalid format</string>
+    <string name="upload_service_saved">Configured, unverified</string>
+    <string name="upload_service_missing">Not configured, offline checks available</string>
+    <string name="upload_service_local">Local service selected</string>
+    <string name="upload_offline_hint">File and snapshot checks run on this phone without GarlicSaves or root. A transfer requires confirmation and a port check.</string>
+    <string name="upload_form_ready">Required information is complete. Check the offline snapshot.</string>
+    <string name="upload_needs_attention">Complete these steps</string>
+    <string name="upload_go_to">Go to first step</string>
+    <string name="upload_reading">Reading saves and profiles…</string>
+
+    <string name="upload_stale">The console catalog shows a different save version. Download all current entries before verifying a snapshot or transferring.</string>
 </resources>

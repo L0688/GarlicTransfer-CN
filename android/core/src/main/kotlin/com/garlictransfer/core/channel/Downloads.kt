@@ -76,6 +76,7 @@ object Downloads {
         entryId: Long,
         outputDir: File,
         packageOnly: Boolean = false,
+        saveRevision: String? = null,
         onProgress: ((FileProgress) -> Unit)? = null,
     ): File {
         val sub = channel.request(CMD_TRANSFER, leBuffer(8).putInt(2).putInt(entryId.toInt()).array())
@@ -142,6 +143,7 @@ object Downloads {
         val filesArray = buildJsonArray { files.forEach { add(it) } }
         val manifest = buildJsonObject {
             put("entry_id", entryId)
+            saveRevision?.let { put("downloaded_revision", it) }
             put("files", filesArray)
             put(
                 entryId.toString(),
